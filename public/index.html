@@ -42,7 +42,12 @@
         <section class="card card-wide">
           <header class="card-head">
             <h2>Latency &amp; loss <span class="hint">Game-server RTT (the game's own UDP query) next to network-path RTT (TCP handshake, ICMP cross-check) — a query round trip, not in-game ping; only a service that answers can be timed</span></h2>
-            <button id="runProbe" class="btn">Test latency</button>
+            <div style="display:flex;align-items:center;gap:10px">
+              <label class="hint" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer" title="Quick mode stops after three unanswered UDP probes; full mode sends the whole series.">
+                <input type="checkbox" id="probeFullUdp" /> Full UDP series
+              </label>
+              <button id="runProbe" class="btn">Test latency</button>
+            </div>
           </header>
           <div id="probeMeta" class="meta">Idle.</div>
           <!-- Filled from /api/state.trend: the stored probe history, as a series. -->

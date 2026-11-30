@@ -40,10 +40,13 @@ async function loadState() {
 
 async function runProbe() {
   const btn = $("runProbe");
+  const fullUdp = $("probeFullUdp")?.checked === true;
   busy(btn, true, "Testing…");
   $("probeMeta").textContent =
-    "Probing endpoints — 5 handshakes each (network path), then the game's own query (game-server RTT)…";
-  const r = await api("/api/probe", {});
+    `Probing endpoints — 5 handshakes each (network path), then the game's own query (game-server RTT, ${
+      fullUdp ? "full" : "quick"
+    } UDP series)…`;
+  const r = await api("/api/probe", { udpMode: fullUdp ? "full" : "quick" });
   busy(btn, false);
   if (!r.ok) {
     $("probeMeta").textContent = "Probe failed.";

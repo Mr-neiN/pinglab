@@ -176,6 +176,10 @@ const server = http.createServer(async (req, res) => {
       if (Array.isArray(body.endpointIds) && body.endpointIds.length > 25) {
         throw refuse("Too many endpointIds (the limit is 25).");
       }
+      const udpMode = body.udpMode === undefined ? "quick" : body.udpMode;
+      if (udpMode !== "quick" && udpMode !== "full") {
+        throw refuse('udpMode must be "quick" or "full".');
+      }
       const config = await loadConfig();
       const wanted = Array.isArray(body.endpointIds)
         ? body.endpointIds.filter((id) => typeof id === "string")
@@ -183,7 +187,7 @@ const server = http.createServer(async (req, res) => {
       const selected = wanted.length
         ? config.endpoints.filter((e) => wanted.includes(e.id))
         : config.endpoints;
-      const probe = await runProbe(selected);
+      const probe = await runProbe(selected, { udpMode });
       const summary = summarizeProbe(probe);
       const id = saveRun("probe", `avg ${summary.gameAvgMs ?? "?"} ms, loss ${summary.gameLoss ?? "?"}%`, {
         ...probe,
@@ -194,6 +198,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         runId: id,
+        udpMode,
         ...probe,
         summary,
         // The TCP-versus-ICMP sentence is computed once, from the summary every surface

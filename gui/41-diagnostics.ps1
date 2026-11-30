@@ -101,7 +101,7 @@ function Update-Probe($p) {
     }
     $lvProbe.EndUpdate()
     $udpRows = @($p.udp | Where-Object { $null -ne $_ } | ForEach-Object {
-        if ($_.state -eq 'answered') { 'UDP {0}: avg {1} p95 {2} jitter {3} loss {4}%' -f $_.label, (N $_.avg), (N $_.p95), (N $_.jitter), (N $_.loss) }
+        if ($_.state -eq 'answered') { 'UDP {0}: avg {1} p95 {2} jitter {3} loss {4}% of replies' -f $_.label, (N $_.avg), (N $_.p95), (N $_.jitter), (N $_.loss) }
         elseif ($_.state -eq 'challenge') { 'UDP {0}: challenge answered in {1} ms, follow-up never completed (not a reply)' -f $_.label, (N $_.challengeAvgMs) }
         elseif ($_.state -eq 'closed') { 'UDP {0}: port closed, path {1} ms (not service latency)' -f $_.label, (N $_.pathMs) }
         elseif ($_.state -eq 'unexpected') { 'UDP {0}: replied with something else, untimed (not loss)' -f $_.label }
@@ -133,7 +133,7 @@ function Update-Probe($p) {
     # and silence is not loss, so neither is logged as a latency or loss number.
     if ($null -ne $p.summary.udp) {
         $u = $p.summary.udp
-        if ($u.answered -gt 0) { Log ("UDP {0}/{1} answered, avg {2} ms, worst loss {3}%; {4} challenge-only" -f $u.answered, $u.targets, (N $u.serviceMs), (N $u.loss), $u.challenge) }
+        if ($u.answered -gt 0) { Log ("UDP {0}/{1} answered, avg {2} ms, worst reply loss {3}%; {4} challenge-only" -f $u.answered, $u.targets, (N $u.serviceMs), (N $u.loss), $u.challenge) }
         elseif ($u.challenge -gt 0) { Log ("UDP no completed reply; {0}/{1} challenge only, {2} ms challenge RTT" -f $u.challenge, $u.targets, (N $u.challengeMs)) }
         elseif ($u.closed -gt 0) { Log ("UDP no service reply; {0}/{1} port(s) closed, path {2} ms" -f $u.closed, $u.targets, (N $u.pathMs)) }
         else { Log ("UDP unanswered on {0} endpoint(s); not counted as packet loss" -f $u.targets) }

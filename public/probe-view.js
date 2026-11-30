@@ -325,7 +325,7 @@ function renderProbe() {
           const step = u.challenged ? ", answered after a challenge" : "";
           return `game-server RTT ${esc(u.label)}: avg ${num(u.avg)} ms, jitter ${num(u.jitter)} ms, ${num(
             u.loss,
-          )}% loss${step}`;
+          )}% of replies lost${step}`;
         }
         // The service answered the challenge but never the query that followed: the challenge
         // RTT is a diagnostic, not a completed game-server query.
