@@ -50,6 +50,11 @@ for (const name of picked) {
 const total = ((Date.now() - startedAt) / 1000).toFixed(1);
 process.stdout.write(`\n${picked.length - failed.length}/${picked.length} suites passed in ${total}s\n`);
 if (failed.length) {
+  // GitHub reads this workflow command and turns it into a check annotation, so a red job names
+  // the suites in the run summary instead of leaving them in the middle of a long log.
+  if (process.env.GITHUB_ACTIONS) {
+    process.stdout.write(`::error title=Failed suites::${failed.join(", ")}\n`);
+  }
   process.stdout.write(`failed: ${failed.join(", ")}\n`);
   process.exit(1);
 }
