@@ -22,7 +22,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { snapshot, dnsServers, adapters } from "./lib/net.mjs";
-import { runProbe as probeOnce, summarizeProbe } from "./lib/probe.mjs";
+import { runProbe as probeOnce, summarizeProbe, UDP_POLICY } from "./lib/probe.mjs";
 import { bufferbloat } from "./lib/bufferbloat.mjs";
 import { benchmark as dnsBenchmark } from "./lib/dns.mjs";
 import { scanFreshnessText } from "./lib/report.mjs";
@@ -47,10 +47,14 @@ import {
   vis,
   pad,
   padL,
+  n1,
+  n0,
   wrapText,
 } from "./lib/tui-format.mjs";
 import { createViews } from "./lib/tui-views.mjs";
 import { createBridge } from "./lib/gui-bridge.mjs";
+import { compareRegions, liveServers, regionVerdict, traceRoute, watchServer } from "./lib/live.mjs";
+import { createLiveSession } from "./lib/live-session.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
 try {
@@ -83,6 +87,10 @@ const ui = {
   message: null,
   core: null,
   coreAt: 0,
+  // The UDP series the next probe sends: quick stops after three probes that complete nothing,
+  // full sends all ten. Set from `u`, --udp-mode or the GUI's checkbox, and stored with the
+  // result so every surface can say which series it measured.
+  udpMode: "quick",
   probe: null,
   bloat: null,
   dns: null,
@@ -94,6 +102,10 @@ const ui = {
 function say(text, kind = "info", ms = 6000) {
   ui.message = { text, kind, until: Date.now() + ms };
 }
+
+// The live watch is one shared session: the terminal view, the GUI's bridge commands and the
+// page's routes all start, stop and read this same measurement instead of each running a loop.
+const live = createLiveSession({ endpoints: () => ui.core?.endpoints || DEFAULT_ENDPOINTS });
 
 async function refreshCore() {
   const config = await loadConfig();
@@ -187,20 +199,28 @@ async function runPreset(presetId) {
   await refreshCore();
 }
 
-async function runProbe() {
+async function runProbe({ udpMode = ui.udpMode } = {}) {
+  ui.udpMode = udpMode === "full" ? "full" : "quick";
   const endpoints = ui.core?.endpoints || DEFAULT_ENDPOINTS;
-  ui.busy = "measuring latency…";
+  ui.busy = `measuring latency (${ui.udpMode} UDP series)…`;
   ui.view = "probe";
-  const { results, icmp, udp } = await probeOnce(endpoints, {
+  const { results, icmp, udp, udpMode: measured } = await probeOnce(endpoints, {
+    udpMode: ui.udpMode,
     onProgress: (endpoint) => {
       ui.busy = `measuring ${endpoint.label}…`;
     },
   });
   const summary = summarizeProbe({ results, icmp, udp });
-  saveRun("probe", `avg ${summary.gameAvgMs ?? "?"} ms, loss ${summary.gameLoss ?? "?"}%`, { results, icmp, udp, summary });
-  ui.probe = { results, icmp, udp, summary, previous: previousRun("probe"), at: Date.now() };
+  saveRun("probe", `avg ${summary.gameAvgMs ?? "?"} ms, loss ${summary.gameLoss ?? "?"}%`, {
+    results,
+    icmp,
+    udp,
+    summary,
+    udpMode: measured,
+  });
+  ui.probe = { results, icmp, udp, summary, udpMode: measured, previous: previousRun("probe"), at: Date.now() };
   ui.busy = null;
-  say(`Probe done — game avg ${summary.gameAvgMs ?? "?"} ms.`, "good");
+  say(`Probe done — game avg ${summary.gameAvgMs ?? "?"} ms (${measured} UDP series).`, "good");
   ui.core = null;
   await refreshCore();
 }
@@ -261,8 +281,73 @@ async function soakStop() {
   say(r?.stopped ? "Stopping the soak — summary will be written." : "No soak running.", r?.stopped ? "good" : "info");
 }
 
+/**
+ * Start the live watch. Without a host the match server is detected; a host:port pins one, the
+ * same answer the page and the window offer for a UDP-only match. PINGLAB_LIVE_TARGET is the
+ * test hook that starts the watch against a loopback server.
+ */
+async function startLive({ host, port, seconds } = {}) {
+  let pinnedHost = host;
+  let pinnedPort = port;
+  const hook = process.env.PINGLAB_LIVE_TARGET;
+  if (!pinnedHost && hook) {
+    const match = String(hook).match(/^(.+):(\d{1,5})$/);
+    if (match) {
+      pinnedHost = match[1];
+      pinnedPort = Number(match[2]);
+    }
+  }
+  ui.view = "live";
+  ui.busy = pinnedHost ? "starting the live watch…" : "finding the match server…";
+  const started = await live.start({ seconds: seconds ?? 300, host: pinnedHost || undefined, port: pinnedPort || undefined });
+  ui.busy = null;
+  if (!started.ok) {
+    say(started.message || "No match server to watch.", "warn", 14000);
+    return started;
+  }
+  say(`Watching ${started.target.host}:${started.target.port} — L stops it.`, "good", 6000);
+  return started;
+}
 
-const { VIEWS, TITLES, footer, fixState, chooseAdapter, saveTargetAdapter } = createViews({ ui, refreshCore, say });
+async function stopLive() {
+  const r = await live.stop();
+  say(r.message || (r.stopped ? "Stopping the live watch." : "No live watch is running."), r.stopped ? "good" : "info", 6000);
+}
+
+async function runLiveRegions() {
+  ui.view = "live";
+  ui.busy = "comparing routes to the game regions…";
+  const r = await live.runRegions();
+  ui.busy = null;
+  say(r.message || "Region comparison done.", r.ok ? "good" : "bad", 12000);
+}
+
+async function runLiveTrace(host) {
+  ui.view = "live";
+  ui.busy = "tracing the route…";
+  const r = await live.runTrace(host);
+  ui.busy = null;
+  say(r.message || "Route trace done.", r.ok ? "good" : "bad", 12000);
+}
+
+
+// The one-shot commands print the same views the dashboard draws (--fixes, --probe, --dns,
+// --soak), so they come from the same factory; leaving one out made that command fail with a
+// ReferenceError instead of printing.
+const {
+  VIEWS,
+  TITLES,
+  viewFixes,
+  viewProbe,
+  viewDns,
+  soakTable,
+  footer,
+  navBar,
+  footerLines,
+  fixState,
+  chooseAdapter,
+  saveTargetAdapter,
+} = createViews({ ui, refreshCore, say, live });
 
 function render() {
   const W = Math.max(64, Math.min(process.stdout.columns || 100, 118));
@@ -270,6 +355,9 @@ function render() {
   // pushes the title - and the damaged-database warning above it - off the top where nobody
   // sees it. Piped output has no window size, so it keeps the 32 lines it always drew.
   const H = Math.max(12, process.stdout.rows || 32);
+  // The footer is reserved before the body is measured: a message or the key bar can need two
+  // lines on a narrow terminal, and the frame must still fill the window without scrolling.
+  const foot = footerLines(ui.view, W);
   const lines = [];
   lines.push("");
   const busy = ui.busy ? `  ${YEL}⟳ ${ui.busy}${R}` : "";
@@ -319,7 +407,7 @@ function render() {
   // A view taller than the window is clipped instead of being allowed to scroll the frame,
   // and the line that says how much is missing is part of the frame, so nothing can hide the
   // warning by making a view long.
-  const room = H - 2 - lines.length;
+  const room = H - 1 - foot.length - lines.length;
   const shown = body.length > room ? body.slice(0, Math.max(0, room - 1)) : body;
   for (const l of shown) {
     lines.push(l.includes("\x1b") || l === "" ? l : ` ${D}${l}${R}`);
@@ -328,9 +416,9 @@ function render() {
     const dropped = body.length - shown.length;
     lines.push(` ${YEL}… ${dropped} more line${dropped === 1 ? "" : "s"} than this ${H}-row window holds${R}`);
   }
-  while (lines.length < H - 2) lines.push("");
+  while (lines.length < H - 1 - foot.length) lines.push("");
   lines.push(` ${D}${"─".repeat(W - 2)}${R}`);
-  lines.push(` ${footer(ui.view)}`);
+  for (const line of foot) lines.push(line);
   process.stdout.write("\x1b[H" + lines.map((l) => l + "\x1b[K").join("\n") + "\x1b[J");
 }
 
@@ -346,10 +434,26 @@ async function handleKey(ch) {
   switch (ch) {
     case "?":
       ui.view = "history";
-      say("Keys: p probe, b bufferbloat, w wifi, d dns, t soak, f fixes, a adapters, h history, r refresh, q quit", "info", 12000);
+      say(
+        `Keys: p probe, u quick/full UDP (now ${ui.udpMode}), b bufferbloat, l live watch (L start/stop, g regions, T trace), w wifi, d dns, t soak, f fixes, a adapters, h history, r refresh, q quit`,
+        "info",
+        12000,
+      );
       return;
     case "p":
       return runProbe();
+    case "u":
+      // The same switch the page's checkbox and the GUI's Latency tab set: it only decides how
+      // many UDP probes the next run sends, and the probe row records which series it was.
+      ui.udpMode = ui.udpMode === "full" ? "quick" : "full";
+      say(
+        ui.udpMode === "full"
+          ? `UDP series: full — up to ${UDP_POLICY.count} probes per endpoint. p measures with it.`
+          : `UDP series: quick — ${UDP_POLICY.silentMisses} probes that complete nothing stop the series. p measures with it.`,
+        "info",
+        8000,
+      );
+      return;
     case "b":
       return runBloat();
     case "w":
@@ -397,6 +501,15 @@ async function handleKey(ch) {
     if (ch === "D") return runTweak("dns-best");
     if (ch === "A") return runTweak("dns-reset");
   }
+  // After the view-specific blocks on purpose: in the fixes view L is the lowest-latency
+  // preset, and that meaning must not be stolen by the live watch.
+  if (ch === "l") {
+    ui.view = "live";
+    return;
+  }
+  if (ch === "L") return live.status().running ? stopLive() : startLive();
+  if (ui.view === "live" && ch === "g") return runLiveRegions();
+  if (ui.view === "live" && ch === "T") return runLiveTrace();
 }
 
 async function quit() {
@@ -404,6 +517,11 @@ async function quit() {
   if (st?.running) {
     stopSoak();
     await new Promise((r) => setTimeout(r, 1500));
+  }
+  // A watch left running would keep two probes a second going after the window is gone.
+  if (live.status().running) {
+    await live.stop();
+    await live.wait();
   }
   process.stdout.write("\x1b[?25h\x1b[0m\n");
   if (process.stdin.isTTY) process.stdin.setRawMode(false);
@@ -414,6 +532,110 @@ async function quit() {
 
 function print(lines) {
   process.stdout.write(lines.join("\n") + "\n");
+}
+
+/**
+ * The live match measurement: which server this machine is talking to, watched for `total`
+ * seconds with one TCP handshake and one UDP query per interval.
+ */
+async function runLiveCommand({ seconds, watch }) {
+  const total = Math.max(5, Math.min(3600, Number(seconds) || 60));
+  let target = null;
+  if (watch) {
+    const match = String(watch).match(/^(.+):(\d{1,5})$/);
+    if (!match) throw new Error("--watch needs host:port, for example --watch 203.0.113.9:27015");
+    target = { host: match[1], port: Number(match[2]), label: match[1] };
+  } else {
+    const endpoints = (ui.core?.endpoints || []).filter((endpoint) => endpoint.kind === "game");
+    let found = [];
+    try {
+      found = await liveServers({ endpoints });
+    } catch (error) {
+      print([`  live        could not read Windows' connection table (${String(error?.message || error).trim()})`]);
+    }
+    if (!found.length) {
+      return print([
+        "",
+        "  Windows' connection table shows no established TCP flow from a recognised game",
+        "  process, so there is no server to watch. A UDP-only match has no remote peer Windows",
+        "  can show, and an unfamiliar title is not guessed at; name the server and the watch",
+        "  will measure it:",
+        "",
+        "    node pinglab.mjs --watch 203.0.113.9:27015 --live 60",
+        "",
+      ]);
+    }
+    for (const server of found.slice(0, 5)) {
+      const tag = server.configured ? ` · ${server.label}` : "";
+      print([
+        `  live        ${server.process} → ${server.host}:${server.port}${tag} (${server.connections} connection(s))`,
+      ]);
+    }
+    target = found[0];
+  }
+
+  const startedAt = Date.now();
+  print([`${B}Live measurement${R} ${D}· ${target.host}:${target.port} for ${total}s${R}`]);
+  const result = await watchServer(target.host, target.port, {
+    seconds: total,
+    onSample: (sample) => {
+      const at = Math.round((sample.at - startedAt) / 1000);
+      const tcp = sample.tcpMs === null ? "no handshake" : `${n1(sample.tcpMs)} ms`;
+      const udp = sample.udpState === "answered" ? `${n1(sample.udpMs)} ms` : sample.udpState;
+      print([`  t+${String(at).padStart(3)}s  tcp ${pad(tcp, 13)} udp ${udp}`]);
+    },
+  });
+  print(liveReport(result));
+}
+
+/** The watch's summary, in the words a reader needs: jitter, spikes, both loss questions. */
+function liveReport(result) {
+  const spike = (series) =>
+    series.count ? `${series.count} over ${series.thresholdMs} ms (worst ${n1(series.worstMs)} ms)` : "none";
+  const local = result.local
+    ? `discarded in ${result.local.receivedDiscarded ?? "?"}, out ${result.local.outboundDiscarded ?? "?"} · errors in ${result.local.receivedErrors ?? "?"}, out ${result.local.outboundErrors ?? "?"}`
+    : "not readable in this window";
+  return [
+    "",
+    `  server       ${result.host}:${result.port} (${result.ip})`,
+    `  window       ${Math.round(result.durationMs / 1000)}s · ${result.ticks} samples`,
+    `  tcp          avg ${n1(result.tcp.avg)} ms · p95 ${n1(result.tcp.p95)} ms · jitter ${n1(result.tcp.jitter)} ms · loss ${result.tcp.loss === null ? "—" : `${n0(result.tcp.loss)}%`}${result.tcp.refused ? ` · ${result.tcp.refused} refused (no service on that port; the host answered)` : ""}`,
+    `  udp          avg ${n1(result.udp.avg)} ms · p95 ${n1(result.udp.p95)} ms · jitter ${n1(result.udp.jitter)} ms · conditional loss ${result.udp.loss === null ? "—" : `${n0(result.udp.loss)}%`} · unanswered ${result.udp.unanswered}${result.udp.closed ? ` · ${result.udp.closed} closed (the host answered, no service on that port)` : ""}`,
+    `  spikes       tcp: ${spike(result.spikes.tcp)} · udp: ${spike(result.spikes.udp)}`,
+    `  local loss   ${local}`,
+    `  limit        an unanswered probe may have been dropped on the way out or on the way back; a client cannot tell which, so it is reported as unanswered, not as loss`,
+    "",
+  ];
+}
+
+/** Route comparison to each region anchor, ranked by measured handshake. */
+async function runRegionsCommand() {
+  print([`${B}Region comparison${R} ${D}· route anchors, TCP handshake${R}`]);
+  const result = await compareRegions();
+  for (const region of result.regions) {
+    const avg = region.avg === null ? "—" : `${n1(region.avg)} ms`;
+    print([
+      `  ${pad(region.label, 26)}${padL(avg, 10)}  ${D}${region.host}${region.error ? ` — ${region.error}` : ""}${R}`,
+    ]);
+  }
+  print(["", `  ${D}${regionVerdict(result)}${R}`, ""]);
+}
+
+/** Per-hop latency and the hop where the path gained the most. */
+async function runTraceCommand(host) {
+  print([`${B}Route to ${host}${R}`]);
+  const result = await traceRoute(host);
+  for (const hop of result.hops) {
+    const ms = hop.ms.length ? `${hop.ms.join(" / ")} ms` : "no reply";
+    print([`  ${String(hop.hop).padStart(2)}  ${pad(hop.ip || "*", 16)} ${ms}`]);
+  }
+  print([
+    "",
+    result.jump
+      ? `  ${D}biggest increase: hop ${result.jump.from} → ${result.jump.to} (+${n1(result.jump.addedMs)} ms)${R}`
+      : `  ${D}no hop-to-hop increase to report${R}`,
+    "",
+  ]);
 }
 
 function textWifi() {
@@ -435,7 +657,31 @@ function textWifi() {
 }
 
 
-const { bridge } = createBridge({ ui, refreshCore, runProbe, runScan, runDns, soakStart, soakStop, runTweak, say, saveTargetAdapter, getUpdateInfo: () => updateInfo, root: ROOT });
+const { bridge } = createBridge({ ui, refreshCore, runProbe, runScan, runDns, soakStart, soakStop, runTweak, say, saveTargetAdapter, getUpdateInfo: () => updateInfo, live, root: ROOT });
+
+/**
+ * What the dashboard's keys did, for the test that feeds them through handleKey: the series
+ * chosen, the series the last run actually measured, the one the database recorded, and the
+ * two lines a user reads it from. Printed only when PINGLAB_TUI_KEYS is set.
+ */
+function keyState() {
+  const stored = listRuns("probe", 1)[0] ?? null;
+  return {
+    view: ui.view,
+    udpMode: ui.udpMode,
+    probeMode: ui.probe?.udpMode ?? null,
+    savedMode: stored?.data?.udpMode ?? null,
+    message: ui.message && Date.now() < ui.message.until ? ui.message.text : null,
+    footer: vis(footer(ui.view)),
+    nav: vis(navBar(ui.view)),
+    // The live section's state, for the test that feeds keys: whether the watch runs, what it
+    // measured and the sentence a reader sees when it cannot start.
+    live: (() => {
+      const st = live.status();
+      return { running: st.running, ticks: st.ticks, reason: st.reason, message: st.message, target: st.target?.host ?? null };
+    })(),
+  };
+}
 
 async function main() {
   const args = process.argv.slice(2);
@@ -449,9 +695,14 @@ async function main() {
       "",
       "  node pinglab.mjs               interactive dashboard",
       "  node pinglab.mjs --once        render the dashboard once",
-      "  node pinglab.mjs --view NAME   draw one dashboard view once: dash, fixes, adapters, probe, wifi, dns, soak, history",
+      "  node pinglab.mjs --view NAME   draw one dashboard view once: dash, fixes, adapters, probe, live, wifi, dns, soak, history",
       "  node pinglab.mjs --wifi        Wi-Fi channel & band diagnosis",
-      "  node pinglab.mjs --probe       latency to game endpoints",
+      "  node pinglab.mjs --probe       latency to game endpoints (quick UDP series)",
+      "  node pinglab.mjs --udp-mode X  X = quick | full, for --probe and the dashboard's p",
+      "  node pinglab.mjs --live [sec] watch the live match server (Windows' connection table), default 60s",
+      "  node pinglab.mjs --watch H:P   name the match server yourself (UDP-only games are not in that table)",
+      "  node pinglab.mjs --regions    compare the route to each game region",
+      "  node pinglab.mjs --trace [H]  per-hop latency and the hop where it jumps",
       "  node pinglab.mjs --bloat       bufferbloat, download and upload",
       "  node pinglab.mjs --dns         DNS resolver benchmark",
       "  node pinglab.mjs --soak [min]  soak test (default 10 min)",
@@ -472,6 +723,18 @@ async function main() {
 
   if (has("--bridge")) return bridge(has("--out") ? after("--out") : null);
 
+  // The UDP series is a choice on every surface: the page's checkbox, the GUI's Latency tab and
+  // here (`u` in the dashboard). The default stays quick, so nothing sends more probes by accident.
+  if (has("--udp-mode")) {
+    const mode = String(after("--udp-mode") || "").toLowerCase();
+    if (mode !== "quick" && mode !== "full") {
+      print(['--udp-mode must be "quick" or "full".']);
+      process.exitCode = 2;
+      return;
+    }
+    ui.udpMode = mode;
+  }
+
   // Which adapter settings are aimed at is saved, not passed per call: aim it once and every
   // surface - this terminal, the GUI and the page - reads the same device.
   if (has("--adapter")) {
@@ -487,6 +750,14 @@ async function main() {
   }
 
   await refreshCore();
+
+  // Test hook: the interactive dashboard's key handler is exactly handleKey, so feeding keys
+  // through it here exercises the same state change, message and footer the terminal shows.
+  // Nothing runs unless the variable is set; an empty value still reports the state below.
+  const keyScript = process.env.PINGLAB_TUI_KEYS;
+  if (keyScript !== undefined) {
+    for (const ch of keyScript) await handleKey(ch);
+  }
 
   if (has("--json")) {
     print([
@@ -738,6 +1009,26 @@ async function main() {
   if (has("--probe")) {
     await runProbe();
     print(["", ...viewProbe(100).filter((l) => vis(l).trim())]);
+    if (keyScript !== undefined) print([`KEYSTATE ${JSON.stringify(keyState())}`]);
+    return;
+  }
+  if (has("--live") || has("--watch")) {
+    await runLiveCommand({ seconds: after("--live"), watch: has("--watch") ? after("--watch") : null });
+    return;
+  }
+  if (has("--regions")) {
+    await runRegionsCommand();
+    return;
+  }
+  if (has("--trace")) {
+    const wanted = after("--trace");
+    const host = wanted && !wanted.startsWith("--") ? wanted : (ui.core?.endpoints || []).find((e) => e.kind === "game")?.host;
+    if (!host) {
+      print(["Name a host: node pinglab.mjs --trace example.com"]);
+      process.exitCode = 2;
+      return;
+    }
+    await runTraceCommand(host);
     return;
   }
   if (has("--bloat")) {
@@ -784,6 +1075,7 @@ async function main() {
     process.stdout.write("\x1b[H\x1b[2J");
     render();
     process.stdout.write("\n");
+    if (keyScript !== undefined) print([`KEYSTATE ${JSON.stringify(keyState())}`]);
     return;
   }
 
@@ -801,7 +1093,7 @@ async function main() {
   let tick = 0;
   setInterval(() => {
     tick++;
-    if (!ui.busy && (tick % 30 === 0) && !soakStatus()?.running) {
+    if (!ui.busy && (tick % 30 === 0) && !soakStatus()?.running && !live.status().running) {
       // refresh system state every ~30 s, quietly
       refreshCore().catch(() => {});
     }

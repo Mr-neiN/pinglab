@@ -71,6 +71,28 @@ if ($env:PINGLAB_GUI_PROBETEST) {
     exit 0
 }
 
+if ($env:PINGLAB_GUI_LIVETEST) {
+    $liveCheck = Invoke-GuiLiveSelfTest
+    $outPath = Join-Path $script:dataDir 'gui-live-selftest.json'
+    $json = $liveCheck | ConvertTo-Json -Compress -Depth 8
+    [System.IO.File]::WriteAllText($outPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Output ('GUILIVETEST ' + $outPath)
+    $failed = @($liveCheck.checks.Values | Where-Object { -not $_.ok })
+    Stop-Engine
+    exit $(if ($failed.Count -gt 0) { 1 } else { 0 })
+}
+
+if ($env:PINGLAB_GUI_LIVEDRIVE) {
+    $drive = Invoke-GuiLiveDrive
+    $outPath = Join-Path $script:dataDir ('gui-live-drive-' + [string]$drive.phase + '.json')
+    $json = $drive | ConvertTo-Json -Compress -Depth 10
+    [System.IO.File]::WriteAllText($outPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Output ('GUILIVEDRIVE ' + $outPath)
+    $failed = @($drive.checks.Values | Where-Object { -not $_ })
+    Stop-Engine
+    exit $(if (-not $drive.ok -or $failed.Count -gt 0) { 1 } else { 0 })
+}
+
 if ($env:PINGLAB_GUI_SELFTEST) {
     if (-not $started) {
         Write-Output 'GUISELFTEST {"state":{"ok":false,"detail":"the engine did not start"}}'

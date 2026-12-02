@@ -141,6 +141,26 @@
           <div id="soakBox"><p class="empty">Not run. A 4-second burst cannot measure jitter or loss; a 10-minute soak can.</p></div>
         </section>
 
+        <section class="card card-wide">
+          <header class="card-head">
+            <h2>Live match <span class="hint">watch the server you are actually on — one TCP handshake and one UDP query per interval, off until you start it</span></h2>
+            <div class="card-actions soak-actions">
+              <label class="inline-field">server <input id="liveHost" placeholder="host:port (optional)" title="Leave empty to use the detected match server; a UDP-only match cannot be detected on Windows, so name it here" /></label>
+              <label class="inline-field">minutes <input id="liveMinutes" type="number" min="1" max="60" value="5" /></label>
+              <button id="liveStart" class="btn btn-primary">Start monitoring</button>
+              <button id="liveStop" class="btn btn-ghost" disabled>Stop</button>
+            </div>
+          </header>
+          <div id="liveBox"><p class="empty">Not monitoring. Start it while a match is running; nothing is probed until you press Start.</p></div>
+          <div class="editor-actions">
+            <button id="liveRegions" class="btn">Compare regions</button>
+            <button id="liveTrace" class="btn">Trace route</button>
+            <span id="liveMsg" class="meta"></span>
+          </div>
+          <div id="liveRegionsBox" class="hidden"></div>
+          <div id="liveTraceBox" class="hidden"></div>
+        </section>
+
         <section class="card">
           <header class="card-head">
             <h2>Fixes <span class="hint">every one is reversible and off until you press it</span></h2>
@@ -186,6 +206,7 @@
     <script src="/probe-view.js"></script>
     <script src="/fixes-view.js"></script>
     <script src="/bench-view.js"></script>
+    <script src="/live-view.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

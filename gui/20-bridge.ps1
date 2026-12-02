@@ -2,6 +2,10 @@
 
 $script:pending = @{}
 $script:inflight = 0
+# True from the moment a latency test is requested until its answer arrives. The button and the
+# UDP switch are disabled meanwhile, and this guard makes a repeated invocation (a double
+# click, a queued event, a script) a no-op instead of a second run with another UDP series.
+$script:probeRunning = $false
 
 function Send-Cmd([string]$cmd, $cmdArgs, [scriptblock]$onResult) {
     if ($script:proc.HasExited) {

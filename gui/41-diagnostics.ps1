@@ -42,7 +42,7 @@ function Update-Wifi($d) {
     }
 }
 
-function Update-Probe($p) {
+function Update-Probe($p, $udpSentence) {
     $lvProbe.BeginUpdate()
     $lvProbe.Items.Clear()
     if ($null -eq $p) { $lvProbe.EndUpdate(); return }
@@ -80,11 +80,16 @@ function Update-Probe($p) {
             else { $title += ' (no reply)' }
         }
         $it = New-Object System.Windows.Forms.ListViewItem($title)
+        # Completed probes out of those sent: the unconditional count, kept apart from the loss
+        # figure, which only covers the series after the service had answered. A quick run that
+        # stopped on silence shows 0/3, the same endpoint in full shows 0/10.
+        $replied = if ($u.state -eq 'no-query') { '-' } else { '{0}/{1}' -f ([int]$u.replies), ([int]$u.sent) }
         if ($answered) {
             [void]$it.SubItems.Add((N $u.avg))
             [void]$it.SubItems.Add((N $u.p95))
             [void]$it.SubItems.Add((N $u.jitter))
             [void]$it.SubItems.Add(((N $u.loss) + '%'))
+            [void]$it.SubItems.Add($replied)
         }
         else {
             # Silence and a closed port have no service latency and no loss to show.
@@ -92,6 +97,7 @@ function Update-Probe($p) {
             [void]$it.SubItems.Add((N $null))
             [void]$it.SubItems.Add((N $null))
             [void]$it.SubItems.Add((N $null))
+            [void]$it.SubItems.Add($replied)
         }
         if (-not $answered) { $it.ForeColor = [System.Drawing.Color]::FromArgb(130, 130, 130) }
         elseif ($u.avg -gt 110) { $it.ForeColor = [System.Drawing.Color]::FromArgb(180, 30, 30) }
@@ -123,7 +129,11 @@ function Update-Probe($p) {
         if ($uSum.mismatched -gt 0) { $udpNote += ' | {0} wrong source, untimed' -f $uSum.mismatched }
         if ($uSum.unexpected -gt 0) { $udpNote += ' | {0} wrong reply, untimed' -f $uSum.unexpected }
     }
-    $lblProbeSummary.Text = (("game avg {0} ms | jitter {1} ms | loss {2}% | {3}/{4} reachable" -f (N $p.summary.gameAvgMs), (N $p.summary.gameJitter), (N $p.summary.gameLoss), $p.summary.reachable, $p.summary.endpoints) + $udpNote)
+    $lblProbeSummary.Text = (("game avg {0} ms | jitter {1} ms | loss {2}% of replies | {3}/{4} reachable" -f (N $p.summary.gameAvgMs), (N $p.summary.gameJitter), (N $p.summary.gameLoss), $p.summary.reachable, $p.summary.endpoints) + $udpNote)
+    # The reply rate, the conditional loss and the unanswered count arrive as one sentence built
+    # in lib/report.mjs, so the window cannot word them differently from the page or the terminal.
+    $txtProbeUdp.Text = if ([string]::IsNullOrWhiteSpace([string]$udpSentence)) { '' } else { [string]$udpSentence }
+    if (-not [string]::IsNullOrWhiteSpace([string]$udpSentence)) { Log ('probe udp: ' + [string]$udpSentence) }
     if ($null -ne $p.summary.transport) {
         $t = $p.summary.transport
         if ($t.icmpAnswered -eq 0) { Log 'ICMP echo blocked; TCP figures stand alone' }
@@ -199,3 +209,95 @@ function Update-SoakProgress($st) {
     }
 }
 
+
+# ---------------------------------------------------------------- live match tab
+# Draws the shared live session (lib/live-session.mjs). Every sentence a user could mistake for
+# a measurement comes from the engine: the no-game answer, the spike wording, the region verdict
+# and the loss caveat are the page's and the terminal's, not this file's.
+function Set-LiveText($status) {
+    $lines = New-Object System.Collections.Generic.List[string]
+    if ($null -ne $status -and [int]$status.ticks -gt 0) {
+        $sum = $status.summary
+        $tcpLoss = if ($null -eq $sum.tcp.loss) { '-' } else { (N $sum.tcp.loss) + '%' }
+        $udpLoss = if ($null -eq $sum.udp.loss) { '-' } else { (N $sum.udp.loss) + '%' }
+        $lines.Add(("TCP path: avg {0} ms | p95 {1} ms | jitter {2} ms | loss {3}" -f (N $sum.tcp.avg), (N $sum.tcp.p95), (N $sum.tcp.jitter), $tcpLoss))
+        $lines.Add(("UDP query: avg {0} ms | p95 {1} ms | jitter {2} ms | conditional loss {3} | unanswered {4}" -f (N $sum.udp.avg), (N $sum.udp.p95), (N $sum.udp.jitter), $udpLoss, $sum.udp.unanswered))
+        $lines.Add(("Spikes: TCP {0} | UDP {1}" -f [string]$status.spikes.tcp, [string]$status.spikes.udp))
+        if ($null -ne $status.local) {
+            $lines.Add(("Local adapter counters: discarded in {0}, out {1}; errors in {2}, out {3}" -f $status.local.receivedDiscarded, $status.local.outboundDiscarded, $status.local.receivedErrors, $status.local.outboundErrors))
+        }
+        if (-not [string]::IsNullOrWhiteSpace([string]$status.message)) { $lines.Add([string]$status.message) }
+        $lines.Add([string]$status.caveat)
+    } elseif ($null -ne $status -and $status.running) {
+        # No sample yet, but the watch has a server: the no-game sentence would contradict it.
+        $lines.Add('The watch is starting: the first handshake and UDP query are on their way.')
+    } elseif ($null -ne $status) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$status.message)) { $lines.Add([string]$status.message) }
+        $lines.Add('Windows does not expose the remote peer of a UDP socket, so a UDP-only match is named as host:port above; nothing is probed while this tab is idle.')
+    }
+    if ($null -ne $script:liveRegions) {
+        $lines.Add('')
+        $lines.Add('Region comparison - TCP handshake to one anchor per region:')
+        foreach ($r in @($script:liveRegions.regions)) {
+            if ($null -eq $r) { continue }
+            $avg = if ($null -eq $r.avg) { '-' } else { (N $r.avg) + ' ms' }
+            $whereR = if (-not [string]::IsNullOrWhiteSpace([string]$r.error)) { [string]$r.error } else { [string]$r.host }
+            $lines.Add(("{0,-26}{1,10}  {2}" -f [string]$r.label, $avg, $whereR))
+        }
+        $lines.Add([string]$script:liveRegions.verdict)
+    }
+    if ($null -ne $script:liveTrace) {
+        $lines.Add('')
+        $lines.Add(('Route to {0}:' -f [string]$script:liveTrace.host))
+        foreach ($hop in @($script:liveTrace.hops)) {
+            if ($null -eq $hop) { continue }
+            $ms = if (@($hop.ms).Count -gt 0) { (@($hop.ms) -join ' / ') + ' ms' } else { 'no reply' }
+            $ip = if ([string]::IsNullOrWhiteSpace([string]$hop.ip)) { '*' } else { [string]$hop.ip }
+            $lines.Add(("{0,2}  {1,-16} {2}" -f [int]$hop.hop, $ip, $ms))
+        }
+        $lines.Add([string]$script:liveTrace.sentence)
+    }
+    $txtLive.Text = ($lines -join "`r`n")
+}
+
+function Update-Live($status) {
+    if ($null -eq $status) { return }
+    $script:liveRunning = [bool]$status.running
+    if ($null -ne $btnLiveStart) { $btnLiveStart.Enabled = -not $status.running }
+    if ($null -ne $btnLiveStop) { $btnLiveStop.Enabled = [bool]$status.running }
+    $target = $status.target
+    $where = if ($null -eq $target) { 'no server detected' } else { ('{0}:{1}' -f [string]$target.host, $target.port) }
+    $via = ''
+    if ($null -ne $target -and -not [string]::IsNullOrWhiteSpace([string]$target.process)) { $via = ' via ' + [string]$target.process }
+    elseif ($null -ne $target -and $target.pinned) { $via = ' (named by you)' }
+    # Invariant, like every figure beside it: a German Windows would otherwise print 8,3 here
+    # and 8.3 in the panel.
+    $when = if ($status.running) { 'watching {0}s of {1}s' -f (N $status.elapsedSeconds), $status.seconds }
+    elseif ([int]$status.ticks -gt 0) { '{0} after {1} samples' -f $(if ($status.stopped) { 'stopped' } else { 'finished' }), $status.ticks }
+    else { 'not running' }
+    $lblLiveSummary.Text = ('Live watch - {0}{1} - {2}' -f $where, $via, $when)
+    if ($null -ne $lvLive) {
+        $lvLive.BeginUpdate()
+        try {
+            $lvLive.Items.Clear()
+            foreach ($s in @($status.samples)) {
+                if ($null -eq $s) { continue }
+                $at = 0
+                if ($null -ne $status.startedAt -and $null -ne $s.at) {
+                    $at = [int][math]::Max(0, [math]::Round(([double]$s.at - [double]$status.startedAt) / 1000))
+                }
+                $tcp = if ($null -ne $s.tcpMs) { N $s.tcpMs } elseif ([string]$s.tcpState -eq 'refused') { 'refused' } else { '-' }
+                $udp = if ($null -ne $s.udpMs) { N $s.udpMs } else { [string]$s.udpState }
+                $row = New-Object System.Windows.Forms.ListViewItem(('t+{0}s' -f $at))
+                [void]$row.SubItems.Add([string]$tcp)
+                [void]$row.SubItems.Add([string]$udp)
+                [void]$row.SubItems.Add(('{0} / {1}' -f [string]$s.tcpState, [string]$s.udpState))
+                [void]$lvLive.Items.Add($row)
+            }
+            if ($lvLive.Items.Count -gt 0) { $lvLive.EnsureVisible($lvLive.Items.Count - 1) }
+        } finally {
+            $lvLive.EndUpdate()
+        }
+    }
+    Set-LiveText $status
+}

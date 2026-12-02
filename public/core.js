@@ -23,6 +23,7 @@ const state = {
   alias: null,
   bench: { pending: null, latest: null, reverted: false },
   trend: null,
+  live: null,
 };
 
 const esc = (s) =>

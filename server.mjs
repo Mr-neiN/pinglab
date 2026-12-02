@@ -47,6 +47,7 @@ import { presetById, tweakById } from "./lib/catalog.mjs";
 import { loadConfig, saveConfig, saveAdapter } from "./lib/config.mjs";
 import { saveRun, listRuns, saveTweak, listTweaks, previousRun, getRun } from "./lib/db.mjs";
 import { startSoak, stopSoak, soakStatus, listSoakRuns, getSoakRun, compareSoaks, soakLabel } from "./lib/soak.mjs";
+import { createLiveSession } from "./lib/live-session.mjs";
 import { openTarget } from "./lib/ps.mjs";
 import {
   HttpError,
@@ -56,6 +57,8 @@ import {
   bufferbloatRequest,
   endpointList,
   soakRequest,
+  liveRequest,
+  traceRequest,
   tweakRequest,
   pathId,
 } from "./lib/api-input.mjs";
@@ -91,6 +94,9 @@ const TOKEN = randomBytes(32).toString("base64url");
 /** The only names this server answers to. Anything else is DNS rebinding. */
 const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, `[::1]:${PORT}`]);
 const ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`, `http://[::1]:${PORT}`]);
+
+/** One live watch for the whole server run, shared by every page tab that asks for it. */
+const live = createLiveSession({ endpoints: async () => (await loadConfig()).endpoints });
 
 const stateCache = createStateCache({
   load: buildState,
@@ -584,6 +590,39 @@ const server = http.createServer(async (req, res) => {
       const cmp = compareSoaks(Number(a), Number(b));
       if (!cmp) return sendJson(res, 404, { ok: false, error: "Both soak runs need a stored summary" });
       return sendJson(res, 200, { ok: true, ...cmp });
+    }
+
+    // The live watch every surface shares: the page starts it, reads the running samples and
+    // stops it here; the engine calls live.mjs. Nothing runs until the first /start.
+    if (req.method === "GET" && path === "/api/live/status") {
+      return sendJson(res, 200, { ok: true, live: live.status() });
+    }
+
+    if (req.method === "POST" && path === "/api/live/start") {
+      const { host, port, seconds } = liveRequest(await readJson(req));
+      const started = await live.start({ host, port, seconds });
+      // "No game detected" is an answer with a sentence, not a server error.
+      return sendJson(res, started.ok ? 200 : 409, {
+        ok: started.ok,
+        ...started,
+        live: live.status(),
+      });
+    }
+
+    if (req.method === "POST" && path === "/api/live/stop") {
+      const stopped = await live.stop();
+      return sendJson(res, 200, { ok: true, ...stopped, live: live.status() });
+    }
+
+    if (req.method === "POST" && path === "/api/live/regions") {
+      const regions = await live.runRegions();
+      return sendJson(res, regions.ok ? 200 : 502, { ...regions, live: live.status() });
+    }
+
+    if (req.method === "POST" && path === "/api/live/trace") {
+      const { host } = traceRequest(await readJson(req));
+      const traced = await live.runTrace(host);
+      return sendJson(res, traced.ok ? 200 : 502, { ...traced, live: live.status() });
     }
 
     if (req.method === "POST" && path === "/api/open-location") {

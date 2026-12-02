@@ -35,10 +35,11 @@ $tabLatency = New-Tab 'Latency'
 $tlpLatency = New-Object System.Windows.Forms.TableLayoutPanel
 $tlpLatency.Dock = 'Fill'
 $tlpLatency.ColumnCount = 1
-$tlpLatency.RowCount = 4
+$tlpLatency.RowCount = 5
 [void]$tlpLatency.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 40)))
 [void]$tlpLatency.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 100)))
 [void]$tlpLatency.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 30)))
+[void]$tlpLatency.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 58)))
 [void]$tlpLatency.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 30)))
 
 $panelLatencyTop = New-Object System.Windows.Forms.Panel
@@ -49,9 +50,20 @@ $panelLatencyTop.Controls.Add($btnProbe)
 $btnBloat = New-Button 'Run bufferbloat test' 180
 $btnBloat.Location = New-Object System.Drawing.Point(170, 4)
 $panelLatencyTop.Controls.Add($btnBloat)
+# The same quick/full switch the page and the terminal's `u` key set: it only decides how many
+# UDP probes the next latency test sends. Quick stays the default.
+$chkFullUdp = New-Object System.Windows.Forms.CheckBox
+$chkFullUdp.Text = 'Full UDP series (all 10 probes)'
+$chkFullUdp.AutoSize = $true
+$chkFullUdp.Checked = $false
+$chkFullUdp.Location = New-Object System.Drawing.Point(362, 9)
+$panelLatencyTop.Controls.Add($chkFullUdp)
 $tlpLatency.Controls.Add($panelLatencyTop, 0, 0)
 
-$lvProbe = New-Grid @('Endpoint', 'avg ms', 'p95 ms', 'jitter ms', 'loss %') @(300, 100, 100, 100, 90)
+# The last column is the unconditional count: probes that completed out of those sent. It is
+# what makes the quick/full series visible per endpoint, and it never hides the conditional
+# loss figure next to it.
+$lvProbe = New-Grid @('Endpoint', 'avg ms', 'p95 ms', 'jitter ms', 'loss % of replies', 'probes replied') @(280, 90, 90, 90, 120, 110)
 $tlpLatency.Controls.Add($lvProbe, 0, 1)
 
 $lblProbeSummary = New-Object System.Windows.Forms.Label
@@ -60,11 +72,24 @@ $lblProbeSummary.TextAlign = 'MiddleLeft'
 $lblProbeSummary.Text = ''
 $tlpLatency.Controls.Add($lblProbeSummary, 0, 2)
 
+# The UDP sentence comes from the bridge, built once in lib/report.mjs: reply rate, conditional
+# loss and unanswered probes read here exactly as they do on the page and in the terminal. A
+# read-only box keeps the whole sentence selectable and scrollable instead of clipping it.
+$txtProbeUdp = New-Object System.Windows.Forms.RichTextBox
+$txtProbeUdp.Dock = 'Fill'
+$txtProbeUdp.ReadOnly = $true
+$txtProbeUdp.BorderStyle = 'None'
+$txtProbeUdp.BackColor = [System.Drawing.Color]::FromArgb(250, 250, 250)
+$txtProbeUdp.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+$txtProbeUdp.ScrollBars = 'Vertical'
+$txtProbeUdp.Text = ''
+$tlpLatency.Controls.Add($txtProbeUdp, 0, 3)
+
 $lblBloat = New-Object System.Windows.Forms.Label
 $lblBloat.Dock = 'Fill'
 $lblBloat.TextAlign = 'MiddleLeft'
 $lblBloat.Text = ''
-$tlpLatency.Controls.Add($lblBloat, 0, 3)
+$tlpLatency.Controls.Add($lblBloat, 0, 4)
 $tabLatency.Controls.Add($tlpLatency)
 [void]$tabs.TabPages.Add($tabLatency)
 
@@ -172,3 +197,93 @@ $tlpSoak.Controls.Add($lblSoakSummary, 0, 2)
 $tabSoak.Controls.Add($tlpSoak)
 [void]$tabs.TabPages.Add($tabSoak)
 
+
+# -------------------------------------------------------------------- tab: live
+# The live watch the terminal's `l` view and the page's "Live match" card use. It draws the
+# shared session from lib/live-session.mjs: the server being watched, one row per probe, the
+# jitter/spike/loss summary, the region comparison and the route. Nothing is probed until the
+# Start button is pressed, and Stop ends the watch with the samples so far still on screen.
+
+$tabLive = New-Tab 'Live'
+$tlpLive = New-Object System.Windows.Forms.TableLayoutPanel
+$tlpLive.Dock = 'Fill'
+$tlpLive.ColumnCount = 1
+$tlpLive.RowCount = 4
+[void]$tlpLive.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 40)))
+[void]$tlpLive.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 54)))
+[void]$tlpLive.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 55)))
+[void]$tlpLive.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 45)))
+
+$panelLiveTop = New-Object System.Windows.Forms.Panel
+$panelLiveTop.Dock = 'Fill'
+
+$btnLiveStart = New-Button 'Start monitoring' 140
+$btnLiveStart.Location = New-Object System.Drawing.Point(0, 6)
+$panelLiveTop.Controls.Add($btnLiveStart)
+
+$btnLiveStop = New-Button 'Stop' 70
+$btnLiveStop.Location = New-Object System.Drawing.Point(148, 6)
+$btnLiveStop.Enabled = $false
+$panelLiveTop.Controls.Add($btnLiveStop)
+
+$lblLiveMinutes = New-Object System.Windows.Forms.Label
+$lblLiveMinutes.Text = 'minutes'
+$lblLiveMinutes.AutoSize = $true
+$lblLiveMinutes.Location = New-Object System.Drawing.Point(228, 11)
+$panelLiveTop.Controls.Add($lblLiveMinutes)
+
+$numLiveMinutes = New-Object System.Windows.Forms.NumericUpDown
+$numLiveMinutes.Minimum = 1
+$numLiveMinutes.Maximum = 60
+$numLiveMinutes.Value = 5
+$numLiveMinutes.Width = 56
+$numLiveMinutes.Location = New-Object System.Drawing.Point(280, 9)
+$panelLiveTop.Controls.Add($numLiveMinutes)
+
+# Optional, and the only way to watch a UDP-only match: Windows shows no remote peer for a UDP
+# socket, so the server has to be named. Empty means "use the detected match server".
+$txtLiveHost = New-Object System.Windows.Forms.TextBox
+$txtLiveHost.Location = New-Object System.Drawing.Point(352, 9)
+$txtLiveHost.Width = 170
+$txtLiveHost.Text = ''
+$panelLiveTop.Controls.Add($txtLiveHost)
+
+$lblLiveHostHint = New-Object System.Windows.Forms.Label
+$lblLiveHostHint.Text = 'server host:port (optional)'
+$lblLiveHostHint.AutoSize = $true
+$lblLiveHostHint.ForeColor = [System.Drawing.Color]::FromArgb(120, 120, 120)
+$lblLiveHostHint.Location = New-Object System.Drawing.Point(352, 30)
+$panelLiveTop.Controls.Add($lblLiveHostHint)
+
+$btnLiveRegions = New-Button 'Compare regions' 140
+$btnLiveRegions.Location = New-Object System.Drawing.Point(540, 6)
+$panelLiveTop.Controls.Add($btnLiveRegions)
+
+$btnLiveTrace = New-Button 'Trace route' 110
+$btnLiveTrace.Location = New-Object System.Drawing.Point(688, 6)
+$panelLiveTop.Controls.Add($btnLiveTrace)
+
+$tlpLive.Controls.Add($panelLiveTop, 0, 0)
+
+$lblLiveSummary = New-Object System.Windows.Forms.Label
+$lblLiveSummary.Dock = 'Fill'
+$lblLiveSummary.AutoSize = $false
+$lblLiveSummary.TextAlign = 'MiddleLeft'
+$lblLiveSummary.Text = 'Not monitoring. Nothing is probed until you press Start.'
+$tlpLive.Controls.Add($lblLiveSummary, 0, 1)
+
+$lvLive = New-Grid @('Time', 'TCP ms', 'UDP ms', 'state') @(90, 90, 90, 300)
+$tlpLive.Controls.Add($lvLive, 0, 2)
+
+$txtLive = New-Object System.Windows.Forms.RichTextBox
+$txtLive.Dock = 'Fill'
+$txtLive.ReadOnly = $true
+$txtLive.BorderStyle = 'None'
+$txtLive.BackColor = [System.Drawing.Color]::FromArgb(250, 250, 250)
+$txtLive.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+$txtLive.ScrollBars = 'Vertical'
+$txtLive.Text = ''
+$tlpLive.Controls.Add($txtLive, 0, 3)
+
+$tabLive.Controls.Add($tlpLive)
+[void]$tabs.TabPages.Add($tabLive)

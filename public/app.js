@@ -356,6 +356,103 @@ async function loadSoak() {
   }
 }
 
+/* --------------------------------------------------------------------- live */
+
+let liveTimer = null;
+
+/** While a watch runs the page reads the shared session every two seconds; it stops with it. */
+function livePoll() {
+  if (liveTimer) return;
+  liveTimer = setInterval(async () => {
+    const r = await api("/api/live/status");
+    if (!r?.ok) return;
+    state.live = r.live;
+    renderLive(r.live);
+    if (!r.live?.running) {
+      clearInterval(liveTimer);
+      liveTimer = null;
+    }
+  }, 2000);
+}
+
+async function loadLive() {
+  const r = await api("/api/live/status");
+  if (!r?.ok) return;
+  state.live = r.live;
+  renderLive(r.live);
+  if (r.live?.running) livePoll();
+}
+
+async function startLive() {
+  const raw = String($("liveHost")?.value || "").trim();
+  const minutes = Math.min(60, Math.max(1, Number($("liveMinutes")?.value) || 5));
+  let target = {};
+  if (raw) {
+    const match = raw.match(/^(.+):(\d{1,5})$/);
+    const port = match ? Number(match[2]) : 0;
+    if (!match || port < 1 || port > 65535) {
+      return toast("Enter the server as host:port, for example 203.0.113.9:27015", "bad");
+    }
+    target = { host: match[1], port };
+  }
+  const btn = $("liveStart");
+  busy(btn, true, "Starting…");
+  $("liveMsg").textContent = "Starting the watch…";
+  const r = await api("/api/live/start", { seconds: minutes * 60, ...target });
+  busy(btn, false);
+  if (r.live) {
+    state.live = r.live;
+    renderLive(r.live);
+  }
+  if (!r.ok) {
+    $("liveMsg").textContent = r.message || r.error || "No server to watch";
+    toast(r.message || r.error || "No server to watch", "bad");
+    return;
+  }
+  $("liveMsg").textContent = "Monitoring — stop any time.";
+  livePoll();
+}
+
+async function stopLive() {
+  const r = await api("/api/live/stop", {});
+  if (r.live) {
+    state.live = r.live;
+    renderLive(r.live);
+  }
+  toast(r.stopped ? "Stopping the live watch — the samples stay on screen." : "No live watch is running.");
+  if (r.live?.running) livePoll();
+}
+
+async function liveRegions() {
+  const btn = $("liveRegions");
+  busy(btn, true, "Comparing…");
+  $("liveMsg").textContent = "Measuring the route to each region anchor — about 15 s…";
+  const r = await api("/api/live/regions", {});
+  busy(btn, false);
+  if (r.live) {
+    state.live = r.live;
+    renderLive(r.live);
+  }
+  renderLiveRegions(r);
+  $("liveMsg").textContent = r.ok ? "Region comparison done." : r.message || r.error || "Region comparison failed.";
+  if (!r.ok) toast(r.message || r.error || "Region comparison failed", "bad");
+}
+
+async function liveTrace() {
+  const btn = $("liveTrace");
+  busy(btn, true, "Tracing…");
+  $("liveMsg").textContent = "Tracing the route — up to 20 hops, about 20 s…";
+  const r = await api("/api/live/trace", {});
+  busy(btn, false);
+  if (r.live) {
+    state.live = r.live;
+    renderLive(r.live);
+  }
+  renderLiveTrace(r);
+  $("liveMsg").textContent = r.ok ? "Route traced." : r.message || r.error || "Route trace failed.";
+  if (!r.ok) toast(r.message || r.error || "Route trace failed", "bad");
+}
+
 /* ------------------------------------------------------------------- wiring */
 
 $("runProbe").addEventListener("click", runProbe);
@@ -387,6 +484,10 @@ $("stopSoak").addEventListener("click", async () => {
   toast(r.stopped ? "Stopping the soak — results will be summarised." : "No soak is running.");
   setTimeout(loadSoak, 1500);
 });
+$("liveStart").addEventListener("click", startLive);
+$("liveStop").addEventListener("click", stopLive);
+$("liveRegions").addEventListener("click", liveRegions);
+$("liveTrace").addEventListener("click", liveTrace);
 
 $("runAll").addEventListener("click", async () => {
   const btn = $("runAll");
@@ -436,4 +537,5 @@ $("benchRevert").addEventListener("click", rollBackBenchmark);
 
 loadState();
 loadSoak();
+loadLive();
 refreshBenchmark();

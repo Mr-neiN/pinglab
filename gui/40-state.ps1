@@ -333,3 +333,11 @@ function Update-Fixes($t, $pending) {
     }
 }
 
+
+# The Live tab's own state: whether the shared watch runs, and the last region/route answer, so
+# a status poll redraws them instead of blanking the panel.
+$script:liveRunning = $false
+$script:liveDone = $false
+$script:liveTraceDone = $false
+$script:liveRegions = $null
+$script:liveTrace = $null

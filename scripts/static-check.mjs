@@ -97,7 +97,7 @@ console.log("wiring");
 const page = readFileSync(join(ROOT, "public", "index.html"), "utf8");
 // The page is built from several scripts, loaded in this order. Wiring is checked across all
 // of them, because an id looked up in any of them is just as dead when it is renamed.
-const app = ["core.js", "probe-view.js", "fixes-view.js", "bench-view.js", "app.js"]
+const app = ["core.js", "probe-view.js", "fixes-view.js", "bench-view.js", "live-view.js", "app.js"]
   .map((name) => readFileSync(join(ROOT, "public", name), "utf8"))
   .join("\n");
 const defined = new Set([...page.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]));

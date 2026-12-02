@@ -75,17 +75,33 @@ $btnScan.Add_Click({
     }
 })
 
-$btnProbe.Add_Click({
-    Set-Status 'Measuring latency - this takes a few seconds...' 'info'
-    $btnProbe.Enabled = $false
-    Send-Cmd 'probe' @{} {
-        param($r)
-        $btnProbe.Enabled = $true
-        if (-not $r.ok) { Set-Status ('Latency test failed: ' + $r.error) 'bad'; return }
-        Update-Probe $r.data.probe
-        Set-Status ("Latency test done - game avg {0} ms." -f (N $r.data.probe.summary.gameAvgMs)) 'good'
+# One latency test, with the UDP series the checkbox currently names. The button's Click calls
+# exactly this function, and so does the headless self-test: a hidden WinForms button does not
+# raise Click before the form is shown, so the handler body is what a click runs.
+function Invoke-ProbeRun {
+    # A second invocation while the first is in flight must not start another run with a
+    # different series and overwrite the one already measuring.
+    if ($script:probeRunning) {
+        Log 'latency test ignored: one is already running'
+        return
     }
-})
+    $script:probeRunning = $true
+    $mode = if ($chkFullUdp.Checked) { 'full' } else { 'quick' }
+    Set-Status ("Measuring latency ({0} UDP series) - this takes a few seconds..." -f $mode) 'info'
+    $btnProbe.Enabled = $false
+    $chkFullUdp.Enabled = $false
+    Send-Cmd 'probe' @{ udpMode = $mode } {
+        param($r)
+        $script:probeRunning = $false
+        $btnProbe.Enabled = $true
+        $chkFullUdp.Enabled = $true
+        if (-not $r.ok) { Set-Status ('Latency test failed: ' + $r.error) 'bad'; return }
+        Update-Probe $r.data.probe $r.data.udpSentence
+        Set-Status ("Latency test done - game avg {0} ms ({1} UDP series)." -f (N $r.data.probe.summary.gameAvgMs), $r.data.udpMode) 'good'
+    }
+}
+
+$btnProbe.Add_Click({ Invoke-ProbeRun })
 
 $btnBloat.Add_Click({
     Set-Status 'Loading the line with downloads, then uploads - about 15 seconds...' 'info'
@@ -120,3 +136,83 @@ $btnSoakStop.Add_Click({
     }
 })
 
+
+# ------------------------------------------------------------------ live tab
+# The functions the Live tab's buttons call, so the headless self-test drives the same path a
+# click does (a hidden WinForms button does not raise Click before the form is shown).
+function Invoke-LiveStart {
+    $hostText = $txtLiveHost.Text.Trim()
+    $startArgs = @{ seconds = [int]$numLiveMinutes.Value * 60 }
+    if ($hostText) {
+        $m = [regex]::Match($hostText, '^(.+):(\d{1,5})$')
+        if (-not $m.Success) {
+            Set-Status 'Enter the server as host:port, for example 203.0.113.9:27015.' 'bad'
+            return
+        }
+        $startArgs['host'] = $m.Groups[1].Value
+        $startArgs['port'] = [int]$m.Groups[2].Value
+    }
+    if ($startArgs.ContainsKey('host')) { Set-Status "Starting the live watch on $hostText..." 'info' }
+    else { Set-Status 'Finding the match server...' 'info' }
+    $btnLiveStart.Enabled = $false
+    Send-Cmd 'liveStart' $startArgs {
+        param($r)
+        if (-not $r.ok) {
+            $btnLiveStart.Enabled = $true
+            Set-Status ('Live watch failed: ' + $r.error) 'bad'
+            return
+        }
+        Update-Live $r.data.live
+        if (-not $r.data.started.ok) {
+            # No game detected, a bad port or an unreadable table: the engine's sentence, shown.
+            Set-Status ([string]$r.data.message) 'warn'
+            Log ('live start refused: ' + [string]$r.data.started.reason)
+            return
+        }
+        Set-Status ("Watching {0}:{1}. Stop ends it early; the samples stay on screen." -f $r.data.live.target.host, $r.data.live.target.port) 'good'
+    }
+}
+
+function Invoke-LiveStop {
+    Send-Cmd 'liveStop' @{} {
+        param($r)
+        if (-not $r.ok) { Set-Status ('Error: ' + $r.error) 'bad'; return }
+        Update-Live $r.data.live
+        Set-Status ([string]$r.data.message) 'warn'
+    }
+}
+
+function Invoke-LiveRegions {
+    Set-Status 'Comparing the route to each game region...' 'info'
+    $btnLiveRegions.Enabled = $false
+    Send-Cmd 'liveRegions' @{} {
+        param($r)
+        $btnLiveRegions.Enabled = $true
+        if (-not $r.ok) { Set-Status ('Region comparison failed: ' + $r.error) 'bad'; return }
+        if ($null -ne $r.data.live) { Update-Live $r.data.live }
+        if (-not $r.data.ok) { Set-Status ([string]$r.data.message) 'bad'; return }
+        $script:liveRegions = $r.data.regions
+        if ($null -ne $r.data.live) { Set-LiveText $r.data.live }
+        Set-Status ([string]$r.data.regions.verdict) 'good'
+    }
+}
+
+function Invoke-LiveTrace {
+    Set-Status 'Tracing the route...' 'info'
+    $btnLiveTrace.Enabled = $false
+    Send-Cmd 'liveTrace' @{} {
+        param($r)
+        $btnLiveTrace.Enabled = $true
+        if (-not $r.ok) { Set-Status ('Route trace failed: ' + $r.error) 'bad'; return }
+        if ($null -ne $r.data.live) { Update-Live $r.data.live }
+        if (-not $r.data.ok) { Set-Status ([string]$r.data.message) 'bad'; return }
+        $script:liveTrace = $r.data.trace
+        if ($null -ne $r.data.live) { Set-LiveText $r.data.live }
+        Set-Status ([string]$r.data.trace.sentence) 'good'
+    }
+}
+
+$btnLiveStart.Add_Click({ Invoke-LiveStart })
+$btnLiveStop.Add_Click({ Invoke-LiveStop })
+$btnLiveRegions.Add_Click({ Invoke-LiveRegions })
+$btnLiveTrace.Add_Click({ Invoke-LiveTrace })

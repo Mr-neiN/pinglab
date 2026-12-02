@@ -17,7 +17,20 @@ $timer.Add_Tick({
                 Refresh-State
             }
         }
-    } elseif (($script:tick % 20) -eq 0 -and $script:inflight -eq 0) {
+    }
+    # A running live watch refreshes every two seconds; while it runs the quiet state re-read
+    # waits, so the window's own PowerShell reads do not compete with the probes.
+    if ($script:liveRunning -and ($script:tick % 2) -eq 0) {
+        Send-Cmd 'liveStatus' @{} {
+            param($r)
+            if (-not $r.ok) { return }
+            Update-Live $r.data.live
+            if (-not $r.data.live.running) {
+                Log ("live finished: {0} samples" -f $r.data.live.ticks)
+                Set-Status ("Live watch finished - {0} samples. The figures stay on screen." -f $r.data.live.ticks) 'good'
+            }
+        }
+    } elseif (-not $script:liveRunning -and ($script:tick % 20) -eq 0 -and $script:inflight -eq 0) {
         Refresh-State
     }
 })
