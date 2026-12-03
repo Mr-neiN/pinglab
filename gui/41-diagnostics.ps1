@@ -221,7 +221,15 @@ function Set-LiveText($status) {
         $tcpLoss = if ($null -eq $sum.tcp.loss) { '-' } else { (N $sum.tcp.loss) + '%' }
         $udpLoss = if ($null -eq $sum.udp.loss) { '-' } else { (N $sum.udp.loss) + '%' }
         $lines.Add(("TCP path: avg {0} ms | p95 {1} ms | jitter {2} ms | loss {3}" -f (N $sum.tcp.avg), (N $sum.tcp.p95), (N $sum.tcp.jitter), $tcpLoss))
-        $lines.Add(("UDP query: avg {0} ms | p95 {1} ms | jitter {2} ms | conditional loss {3} | unanswered {4}" -f (N $sum.udp.avg), (N $sum.udp.p95), (N $sum.udp.jitter), $udpLoss, $sum.udp.unanswered))
+        if ($null -eq $sum.udp.avg) {
+            # A query that never came back has no figure: the engine's sentence replaces the
+            # line, so the window does not print a dash where "ms" should follow.
+            $udpText = [string]$status.udpSilence
+            if ([string]::IsNullOrWhiteSpace($udpText)) { $udpText = 'no answer to the query' }
+            $lines.Add(('UDP query: {0}' -f $udpText))
+        } else {
+            $lines.Add(("UDP query: avg {0} ms | p95 {1} ms | jitter {2} ms | conditional loss {3} | unanswered {4}" -f (N $sum.udp.avg), (N $sum.udp.p95), (N $sum.udp.jitter), $udpLoss, $sum.udp.unanswered))
+        }
         $lines.Add(("Spikes: TCP {0} | UDP {1}" -f [string]$status.spikes.tcp, [string]$status.spikes.udp))
         if ($null -ne $status.local) {
             $lines.Add(("Local adapter counters: discarded in {0}, out {1}; errors in {2}, out {3}" -f $status.local.receivedDiscarded, $status.local.outboundDiscarded, $status.local.receivedErrors, $status.local.outboundErrors))

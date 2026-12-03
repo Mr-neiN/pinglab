@@ -60,13 +60,18 @@ function renderLive(status) {
     ? `watching ${status.elapsedSeconds}s of ${status.seconds}s${status.stopping ? " — stopping" : ""}`
     : `${status.stopped ? "stopped" : "finished"} after ${status.ticks} samples`;
   const spikeBad = !String(status.spikes?.tcp || "").startsWith("none") || !String(status.spikes?.udp || "").startsWith("none");
+  // No reply means no figure: the engine's sentence says why, instead of "avg — ms".
+  const udpLine =
+    s.udp.avg === null
+      ? esc(status.udpSilence || "no answer to the query")
+      : `avg ${num(s.udp.avg)} ms · p95 ${num(s.udp.p95)} ms · jitter ${num(s.udp.jitter)} ms · conditional loss ${
+          s.udp.loss === null ? "—" : `${num(s.udp.loss)}%`
+        } · unanswered ${s.udp.unanswered}${s.udp.closed ? ` · ${s.udp.closed} closed` : ""}`;
   box.innerHTML = `<p class="meta"><b>${where}</b> ${via} · ${when}</p>
     <p class="meta">TCP path: avg ${num(s.tcp.avg)} ms · p95 ${num(s.tcp.p95)} ms · jitter ${num(s.tcp.jitter)} ms · loss ${
       s.tcp.loss === null ? "—" : `${num(s.tcp.loss)}%`
     }${s.tcp.refused ? ` · ${s.tcp.refused} refused (the host answered, no service on that port)` : ""}<br>
-      UDP query: avg ${num(s.udp.avg)} ms · p95 ${num(s.udp.p95)} ms · jitter ${num(s.udp.jitter)} ms · conditional loss ${
-        s.udp.loss === null ? "—" : `${num(s.udp.loss)}%`
-      } · unanswered ${s.udp.unanswered}${s.udp.closed ? ` · ${s.udp.closed} closed` : ""}</p>
+      UDP query: ${udpLine}</p>
     <p class="meta ${spikeBad ? "warn" : "dim"}">Spikes: TCP ${esc(status.spikes?.tcp || "none")} · UDP ${esc(status.spikes?.udp || "none")}</p>
     ${
       status.local
