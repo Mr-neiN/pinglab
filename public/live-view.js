@@ -39,12 +39,16 @@ function renderLive(status) {
   const t = status.target || {};
   const where = `${esc(t.host || "?")}:${esc(t.port ?? "?")}`;
   const via = t.process ? `via ${esc(t.process)}` : t.pinned ? "(named by you)" : "";
+  // One header for both phases: the starting branch and the running card must not word it apart.
+  const when = status.running
+    ? `watching ${status.elapsedSeconds}s of ${status.seconds}s${status.stopping ? " — stopping" : ""}`
+    : `${status.stopped ? "stopped" : "finished"} after ${status.ticks} samples`;
 
   if (!status.ticks) {
     // Between pressing Start and the first completed probe there is no figure yet. Saying
     // "no game detected" there would contradict the server named in the header above it.
     if (status.running) {
-      box.innerHTML = `<p class="meta"><b>${where}</b> ${via} · watching ${status.elapsedSeconds}s of ${status.seconds}s</p>
+      box.innerHTML = `<p class="meta"><b>${where}</b> ${via} · ${when}</p>
       <p class="meta">${esc(status.starting)}</p>`;
       return;
     }
@@ -58,9 +62,6 @@ function renderLive(status) {
   }
 
   const s = status.summary;
-  const when = status.running
-    ? `watching ${status.elapsedSeconds}s of ${status.seconds}s${status.stopping ? " — stopping" : ""}`
-    : `${status.stopped ? "stopped" : "finished"} after ${status.ticks} samples`;
   const spikeBad = !String(status.spikes?.tcp || "").startsWith("none") || !String(status.spikes?.udp || "").startsWith("none");
   // No reply means no figure: the engine's sentence says why, instead of "avg — ms".
   const udpLine =
