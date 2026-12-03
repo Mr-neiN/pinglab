@@ -40,7 +40,7 @@ function renderLive(status) {
     // Between pressing Start and the first completed probe there is no figure yet. Saying
     // "no game detected" there would contradict the server the line above names.
     if (status.running) {
-      box.innerHTML = `<p class="meta">The watch is starting: the first handshake and UDP query are on their way.</p>`;
+      box.innerHTML = `<p class="meta">${esc(status.starting)}</p>`;
       return;
     }
     const bad = status.reason === "no-game" || status.reason === "detect-failed" || status.reason === "bad-target";

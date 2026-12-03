@@ -238,7 +238,7 @@ function Set-LiveText($status) {
         $lines.Add([string]$status.caveat)
     } elseif ($null -ne $status -and $status.running) {
         # No sample yet, but the watch has a server: the no-game sentence would contradict it.
-        $lines.Add('The watch is starting: the first handshake and UDP query are on their way.')
+        $lines.Add([string]$status.starting)
     } elseif ($null -ne $status) {
         if (-not [string]::IsNullOrWhiteSpace([string]$status.message)) { $lines.Add([string]$status.message) }
         $lines.Add('Windows does not expose the remote peer of a UDP socket, so a UDP-only match is named as host:port above; nothing is probed while this tab is idle.')
@@ -278,9 +278,8 @@ function Update-Live($status) {
     $via = ''
     if ($null -ne $target -and -not [string]::IsNullOrWhiteSpace([string]$target.process)) { $via = ' via ' + [string]$target.process }
     elseif ($null -ne $target -and $target.pinned) { $via = ' (named by you)' }
-    # Invariant, like every figure beside it: a German Windows would otherwise print 8,3 here
-    # and 8.3 in the panel.
-    $when = if ($status.running) { 'watching {0}s of {1}s' -f (N $status.elapsedSeconds), $status.seconds }
+    # Whole seconds, as the page and the terminal print them: the engine already rounds this.
+    $when = if ($status.running) { 'watching {0}s of {1}s' -f $status.elapsedSeconds, $status.seconds }
     elseif ([int]$status.ticks -gt 0) { '{0} after {1} samples' -f $(if ($status.stopped) { 'stopped' } else { 'finished' }), $status.ticks }
     else { 'not running' }
     $lblLiveSummary.Text = ('Live watch - {0}{1} - {2}' -f $where, $via, $when)
