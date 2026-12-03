@@ -36,11 +36,16 @@ function renderLive(status) {
     return;
   }
 
+  const t = status.target || {};
+  const where = `${esc(t.host || "?")}:${esc(t.port ?? "?")}`;
+  const via = t.process ? `via ${esc(t.process)}` : t.pinned ? "(named by you)" : "";
+
   if (!status.ticks) {
     // Between pressing Start and the first completed probe there is no figure yet. Saying
-    // "no game detected" there would contradict the server the line above names.
+    // "no game detected" there would contradict the server named in the header above it.
     if (status.running) {
-      box.innerHTML = `<p class="meta">${esc(status.starting)}</p>`;
+      box.innerHTML = `<p class="meta"><b>${where}</b> ${via} · watching ${status.elapsedSeconds}s of ${status.seconds}s</p>
+      <p class="meta">${esc(status.starting)}</p>`;
       return;
     }
     const bad = status.reason === "no-game" || status.reason === "detect-failed" || status.reason === "bad-target";
@@ -53,9 +58,6 @@ function renderLive(status) {
   }
 
   const s = status.summary;
-  const t = status.target || {};
-  const where = `${esc(t.host || "?")}:${esc(t.port ?? "?")}`;
-  const via = t.process ? `via ${esc(t.process)}` : t.pinned ? "(named by you)" : "";
   const when = status.running
     ? `watching ${status.elapsedSeconds}s of ${status.seconds}s${status.stopping ? " — stopping" : ""}`
     : `${status.stopped ? "stopped" : "finished"} after ${status.ticks} samples`;
