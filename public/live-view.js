@@ -13,7 +13,7 @@ function liveSampleRows(status) {
     .reverse()
     .map((s) => {
       const at = started ? Math.max(0, Math.round((s.at - started) / 1000)) : 0;
-      const tcp = Number.isFinite(s.tcpMs) ? num(s.tcpMs) : s.tcpState === "refused" ? "refused" : "—";
+      const tcp = Number.isFinite(s.tcpMs) ? num(s.tcpMs) : s.tcpState;
       const udp = Number.isFinite(s.udpMs) ? num(s.udpMs) : s.udpState;
       return `<tr><td class="num">t+${at}s</td><td class="num">${tcp}</td><td class="num">${udp}</td></tr>`;
     })
@@ -63,6 +63,13 @@ function renderLive(status) {
 
   const s = status.summary;
   const spikeBad = !String(status.spikes?.tcp || "").startsWith("none") || !String(status.spikes?.udp || "").startsWith("none");
+  // The same rule as the UDP line: no completed handshake means no figure, not a dash.
+  const tcpLine =
+    s.tcp.avg === null
+      ? esc(status.tcpSilence || "no handshake completed")
+      : `avg ${num(s.tcp.avg)} ms · p95 ${num(s.tcp.p95)} ms · jitter ${num(s.tcp.jitter)} ms · loss ${
+          s.tcp.loss === null ? "—" : `${num(s.tcp.loss)}%`
+        }${s.tcp.refused ? ` · ${s.tcp.refused} refused (the host answered, no service on that port)` : ""}`;
   // No reply means no figure: the engine's sentence says why, instead of "avg — ms".
   const udpLine =
     s.udp.avg === null
@@ -71,9 +78,7 @@ function renderLive(status) {
           s.udp.loss === null ? "—" : `${num(s.udp.loss)}%`
         } · unanswered ${s.udp.unanswered}${s.udp.closed ? ` · ${s.udp.closed} closed` : ""}`;
   box.innerHTML = `<p class="meta"><b>${where}</b> ${via} · ${when}</p>
-    <p class="meta">TCP path: avg ${num(s.tcp.avg)} ms · p95 ${num(s.tcp.p95)} ms · jitter ${num(s.tcp.jitter)} ms · loss ${
-      s.tcp.loss === null ? "—" : `${num(s.tcp.loss)}%`
-    }${s.tcp.refused ? ` · ${s.tcp.refused} refused (the host answered, no service on that port)` : ""}<br>
+    <p class="meta">TCP path: ${tcpLine}<br>
       UDP query: ${udpLine}</p>
     <p class="meta ${spikeBad ? "warn" : "dim"}">Spikes: TCP ${esc(status.spikes?.tcp || "none")} · UDP ${esc(status.spikes?.udp || "none")}</p>
     ${

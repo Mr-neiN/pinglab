@@ -218,9 +218,16 @@ function Set-LiveText($status) {
     $lines = New-Object System.Collections.Generic.List[string]
     if ($null -ne $status -and [int]$status.ticks -gt 0) {
         $sum = $status.summary
-        $tcpLoss = if ($null -eq $sum.tcp.loss) { '-' } else { (N $sum.tcp.loss) + '%' }
         $udpLoss = if ($null -eq $sum.udp.loss) { '-' } else { (N $sum.udp.loss) + '%' }
-        $lines.Add(("TCP path: avg {0} ms | p95 {1} ms | jitter {2} ms | loss {3}" -f (N $sum.tcp.avg), (N $sum.tcp.p95), (N $sum.tcp.jitter), $tcpLoss))
+        if ($null -eq $sum.tcp.avg) {
+            # No completed handshake: the engine's sentence replaces the figures.
+            $tcpText = [string]$status.tcpSilence
+            if ([string]::IsNullOrWhiteSpace($tcpText)) { $tcpText = 'no handshake completed' }
+            $lines.Add(('TCP path: {0}' -f $tcpText))
+        } else {
+            $tcpLoss = if ($null -eq $sum.tcp.loss) { '-' } else { (N $sum.tcp.loss) + '%' }
+            $lines.Add(("TCP path: avg {0} ms | p95 {1} ms | jitter {2} ms | loss {3}" -f (N $sum.tcp.avg), (N $sum.tcp.p95), (N $sum.tcp.jitter), $tcpLoss))
+        }
         if ($null -eq $sum.udp.avg) {
             # A query that never came back has no figure: the engine's sentence replaces the
             # line, so the window does not print a dash where "ms" should follow.
@@ -293,7 +300,7 @@ function Update-Live($status) {
                 if ($null -ne $status.startedAt -and $null -ne $s.at) {
                     $at = [int][math]::Max(0, [math]::Round(([double]$s.at - [double]$status.startedAt) / 1000))
                 }
-                $tcp = if ($null -ne $s.tcpMs) { N $s.tcpMs } elseif ([string]$s.tcpState -eq 'refused') { 'refused' } else { '-' }
+                $tcp = if ($null -ne $s.tcpMs) { N $s.tcpMs } else { [string]$s.tcpState }
                 $udp = if ($null -ne $s.udpMs) { N $s.udpMs } else { [string]$s.udpState }
                 $row = New-Object System.Windows.Forms.ListViewItem(('t+{0}s' -f $at))
                 [void]$row.SubItems.Add([string]$tcp)
