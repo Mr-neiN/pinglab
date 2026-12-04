@@ -252,6 +252,10 @@ function Invoke-GuiLiveSelfTest {
         return $checks
     }
 
+    # Two shapes of watch are asserted: figures when handshakes complete, the engine's sentence
+    # when none does (a port with no listener). PINGLAB_LIVE_TEST_EXPECT names which.
+    $expect = [string]$env:PINGLAB_LIVE_TEST_EXPECT
+
     $script:liveDone = $false
     $script:liveRegions = $null
     $script:liveTrace = $null
@@ -296,7 +300,16 @@ function Invoke-GuiLiveSelfTest {
         }
     })
     Note 'watch' ($started -and $script:liveDone -and $rows.Count -ge 2) ("started=$started finished=$($script:liveDone) rows=$($rows.Count) start=$startText")
-    Note 'numbers' (@($rows | Where-Object { $_.tcp -match '^\d+\.\d$' }).Count -ge 2) ("tcp cells: " + (($rows | Select-Object -First 4 | ForEach-Object { $_.tcp }) -join ','))
+    if ($expect -eq 'no-handshake') {
+        # No handshake completed: the panel must carry the engine's sentence, and the TCP line
+        # must offer no figure at all (a dash beside "ms" is the defect this mode guards).
+        $panel = [string]$txtLive.Text
+        Note 'no-handshake' ($panel -match 'TCP path: no handshake completed, \d+ refused') $panel
+        Note 'no-figures' ($panel -notmatch 'TCP path: avg') 'the TCP line carries no figure'
+        Note 'states' (@($rows | Where-Object { $_.tcp -match '^[a-z]+$' }).Count -eq $rows.Count) ("tcp cells: " + (($rows | Select-Object -First 4 | ForEach-Object { $_.tcp }) -join ','))
+    } else {
+        Note 'numbers' (@($rows | Where-Object { $_.tcp -match '^\d+\.\d$' }).Count -ge 2) ("tcp cells: " + (($rows | Select-Object -First 4 | ForEach-Object { $_.tcp }) -join ','))
+    }
     Note 'summary' ([string]$lblLiveSummary.Text -match 'finished after \d+ samples') ([string]$lblLiveSummary.Text)
     Note 'caveat' ([string]$txtLive.Text -match 'unanswered, not as packet loss') 'the loss caveat is shown'
     Note 'buttons' ((-not $btnLiveStop.Enabled) -and $btnLiveStart.Enabled) ("start=$($btnLiveStart.Enabled) stop=$($btnLiveStop.Enabled)")
