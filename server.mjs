@@ -599,8 +599,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && path === "/api/live/start") {
-      const { host, port, seconds } = liveRequest(await readJson(req));
-      const started = await live.start({ host, port, seconds });
+      const { host, port, seconds, udp, protocol } = liveRequest(await readJson(req));
+      const started = await live.start({ host, port, seconds, findUdp: udp, protocol });
       // "No game detected" is an answer with a sentence, not a server error.
       return sendJson(res, started.ok ? 200 : 409, {
         ok: started.ok,

@@ -209,7 +209,10 @@ $tlpLive = New-Object System.Windows.Forms.TableLayoutPanel
 $tlpLive.Dock = 'Fill'
 $tlpLive.ColumnCount = 1
 $tlpLive.RowCount = 4
-[void]$tlpLive.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 40)))
+# Two rows of controls: the watch controls on the first, the route and UDP finder on the
+# second. One row put the last button at x=806, which the 820 px minimum window clipped; two
+# rows keep every button inside the page at both the default and the minimum size.
+[void]$tlpLive.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 80)))
 [void]$tlpLive.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Absolute, 54)))
 [void]$tlpLive.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 55)))
 [void]$tlpLive.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::Percent, 45)))
@@ -256,12 +259,19 @@ $lblLiveHostHint.Location = New-Object System.Drawing.Point(352, 30)
 $panelLiveTop.Controls.Add($lblLiveHostHint)
 
 $btnLiveRegions = New-Button 'Compare regions' 140
-$btnLiveRegions.Location = New-Object System.Drawing.Point(540, 6)
+$btnLiveRegions.Location = New-Object System.Drawing.Point(138, 48)
 $panelLiveTop.Controls.Add($btnLiveRegions)
 
 $btnLiveTrace = New-Button 'Trace route' 110
-$btnLiveTrace.Location = New-Object System.Drawing.Point(688, 6)
+$btnLiveTrace.Location = New-Object System.Drawing.Point(286, 48)
 $panelLiveTop.Controls.Add($btnLiveTrace)
+
+# A UDP-only match has no row in the TCP table. This asks the engine for the one 10 s capture
+# that can name its peer; Windows answers with an administrator prompt, which is why it is a
+# separate button and never part of Start.
+$btnLiveFindUdp = New-Button 'Find UDP server' 130
+$btnLiveFindUdp.Location = New-Object System.Drawing.Point(0, 48)
+$panelLiveTop.Controls.Add($btnLiveFindUdp)
 
 $tlpLive.Controls.Add($panelLiveTop, 0, 0)
 

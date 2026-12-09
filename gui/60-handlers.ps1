@@ -173,6 +173,27 @@ function Invoke-LiveStart {
     }
 }
 
+function Invoke-LiveFindUdp {
+    Set-Status 'Finding a UDP-only match server - a 10 s capture needs the administrator prompt...' 'info'
+    $btnLiveFindUdp.Enabled = $false
+    Send-Cmd 'liveStart' @{ findUdp = $true; seconds = [int]$numLiveMinutes.Value * 60 } {
+        param($r)
+        $btnLiveFindUdp.Enabled = $true
+        if (-not $r.ok) {
+            Set-Status ('Live watch failed: ' + $r.error) 'bad'
+            return
+        }
+        Update-Live $r.data.live
+        if (-not $r.data.started.ok) {
+            # A closed prompt, a refusal or an empty capture: the engine's own sentence, shown.
+            Set-Status ([string]$r.data.message) 'warn'
+            Log ('live udp refused: ' + [string]$r.data.started.reason)
+            return
+        }
+        Set-Status ("Watching {0}:{1}. Stop ends it early; the samples stay on screen." -f $r.data.live.target.host, $r.data.live.target.port) 'good'
+    }
+}
+
 function Invoke-LiveStop {
     Send-Cmd 'liveStop' @{} {
         param($r)
@@ -213,6 +234,7 @@ function Invoke-LiveTrace {
 }
 
 $btnLiveStart.Add_Click({ Invoke-LiveStart })
+$btnLiveFindUdp.Add_Click({ Invoke-LiveFindUdp })
 $btnLiveStop.Add_Click({ Invoke-LiveStop })
 $btnLiveRegions.Add_Click({ Invoke-LiveRegions })
 $btnLiveTrace.Add_Click({ Invoke-LiveTrace })

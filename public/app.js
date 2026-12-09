@@ -423,6 +423,28 @@ async function stopLive() {
   if (r.live?.running) livePoll();
 }
 
+// A UDP-only match has no row in Windows' TCP table. This asks the server for the one short
+// kernel capture that can name its peer; Windows answers with a prompt the user must approve.
+async function findLiveUdp() {
+  const minutes = Math.min(60, Math.max(1, Number($("liveMinutes")?.value) || 5));
+  const btn = $("liveFindUdp");
+  busy(btn, true, "Finding…");
+  $("liveMsg").textContent = "Approve the administrator prompt: a 10-second capture needs it to read a UDP socket's remote peer.";
+  const r = await api("/api/live/start", { udp: true, seconds: minutes * 60 });
+  busy(btn, false);
+  if (r.live) {
+    state.live = r.live;
+    renderLive(r.live);
+  }
+  if (!r.ok) {
+    $("liveMsg").textContent = r.message || r.error || "No UDP server found";
+    toast(r.message || r.error || "No UDP server found", "bad");
+    return;
+  }
+  $("liveMsg").textContent = "Monitoring — stop any time.";
+  livePoll();
+}
+
 async function liveRegions() {
   const btn = $("liveRegions");
   busy(btn, true, "Comparing…");
@@ -486,6 +508,7 @@ $("stopSoak").addEventListener("click", async () => {
 });
 $("liveStart").addEventListener("click", startLive);
 $("liveStop").addEventListener("click", stopLive);
+$("liveFindUdp").addEventListener("click", findLiveUdp);
 $("liveRegions").addEventListener("click", liveRegions);
 $("liveTrace").addEventListener("click", liveTrace);
 

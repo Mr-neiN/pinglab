@@ -216,6 +216,10 @@ function Update-SoakProgress($st) {
 # and the loss caveat are the page's and the terminal's, not this file's.
 function Set-LiveText($status) {
     $lines = New-Object System.Collections.Generic.List[string]
+    # One sentence per target, before any figure: a TCP-only target is unverified.
+    if ($null -ne $status -and -not [string]::IsNullOrWhiteSpace([string]$status.targetNote)) {
+        $lines.Add([string]$status.targetNote)
+    }
     if ($null -ne $status -and [int]$status.ticks -gt 0) {
         $sum = $status.summary
         $udpLoss = if ($null -eq $sum.udp.loss) { '-' } else { (N $sum.udp.loss) + '%' }
@@ -225,8 +229,9 @@ function Set-LiveText($status) {
             if ([string]::IsNullOrWhiteSpace($tcpText)) { $tcpText = 'no handshake completed' }
             $lines.Add(('TCP path: {0}' -f $tcpText))
         } else {
-            $tcpLoss = if ($null -eq $sum.tcp.loss) { '-' } else { (N $sum.tcp.loss) + '%' }
-            $lines.Add(("TCP path: avg {0} ms | p95 {1} ms | jitter {2} ms | loss {3}" -f (N $sum.tcp.avg), (N $sum.tcp.p95), (N $sum.tcp.jitter), $tcpLoss))
+            # A failed handshake is not a lost game packet; the column is named as what it is.
+            $tcpFailed = if ($null -eq $sum.tcp.failureRate) { '-' } else { (N $sum.tcp.failureRate) + '%' }
+            $lines.Add(("TCP path: avg {0} ms | p95 {1} ms | jitter {2} ms | failed handshakes {3}" -f (N $sum.tcp.avg), (N $sum.tcp.p95), (N $sum.tcp.jitter), $tcpFailed))
         }
         if ($null -eq $sum.udp.avg) {
             # A query that never came back has no figure: the engine's sentence replaces the
@@ -238,8 +243,12 @@ function Set-LiveText($status) {
             $lines.Add(("UDP query: avg {0} ms | p95 {1} ms | jitter {2} ms | conditional loss {3} | unanswered {4}" -f (N $sum.udp.avg), (N $sum.udp.p95), (N $sum.udp.jitter), $udpLoss, $sum.udp.unanswered))
         }
         $lines.Add(("Spikes: TCP {0} | UDP {1}" -f [string]$status.spikes.tcp, [string]$status.spikes.udp))
+        if (-not [string]::IsNullOrWhiteSpace([string]$status.sampling)) {
+            $lines.Add(('Samples: ' + [string]$status.sampling))
+        }
         if ($null -ne $status.local) {
-            $lines.Add(("Local adapter counters: discarded in {0}, out {1}; errors in {2}, out {3}" -f $status.local.receivedDiscarded, $status.local.outboundDiscarded, $status.local.receivedErrors, $status.local.outboundErrors))
+            $where = if ([string]::IsNullOrWhiteSpace([string]$status.local.adapter)) { '' } else { ' (' + [string]$status.local.adapter + ')' }
+            $lines.Add(("Local adapter{0} counters: discarded in {1}, out {2}; errors in {3}, out {4}" -f $where, $status.local.receivedDiscarded, $status.local.outboundDiscarded, $status.local.receivedErrors, $status.local.outboundErrors))
         }
         if (-not [string]::IsNullOrWhiteSpace([string]$status.message)) { $lines.Add([string]$status.message) }
         $lines.Add([string]$status.caveat)
@@ -280,6 +289,7 @@ function Update-Live($status) {
     $script:liveRunning = [bool]$status.running
     if ($null -ne $btnLiveStart) { $btnLiveStart.Enabled = -not $status.running }
     if ($null -ne $btnLiveStop) { $btnLiveStop.Enabled = [bool]$status.running }
+    if ($null -ne $btnLiveFindUdp) { $btnLiveFindUdp.Enabled = -not $status.running }
     $target = $status.target
     $where = if ($null -eq $target) { 'no server detected' } else { ('{0}:{1}' -f [string]$target.host, $target.port) }
     $via = ''
@@ -289,7 +299,9 @@ function Update-Live($status) {
     $when = if ($status.running) { 'watching {0}s of {1}s' -f $status.elapsedSeconds, $status.seconds }
     elseif ([int]$status.ticks -gt 0) { '{0} after {1} samples' -f $(if ($status.stopped) { 'stopped' } else { 'finished' }), $status.ticks }
     else { 'not running' }
-    $lblLiveSummary.Text = ('Live watch - {0}{1} - {2}' -f $where, $via, $when)
+    # A detected TCP connection is evidence, not identity: the row says so before any figure.
+    $mark = if ($null -ne $target -and [bool]$target.unverified) { ' (unverified)' } else { '' }
+    $lblLiveSummary.Text = ('Live watch - {0}{1}{2} - {3}' -f $where, $via, $mark, $when)
     if ($null -ne $lvLive) {
         $lvLive.BeginUpdate()
         try {

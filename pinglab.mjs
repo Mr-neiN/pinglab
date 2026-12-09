@@ -53,7 +53,18 @@ import {
 } from "./lib/tui-format.mjs";
 import { createViews } from "./lib/tui-views.mjs";
 import { createBridge } from "./lib/gui-bridge.mjs";
-import { compareRegions, liveServers, regionVerdict, traceRoute, watchServer } from "./lib/live.mjs";
+import {
+  compareRegions,
+  liveQuery,
+  liveServers,
+  regionVerdict,
+  scheduleText,
+  targetNote,
+  traceRoute,
+  udpSilenceText,
+  watchServer,
+} from "./lib/live.mjs";
+import { udpServers } from "./lib/live-udp.mjs";
 import { createLiveSession } from "./lib/live-session.mjs";
 
 const ROOT = fileURLToPath(new URL(".", import.meta.url));
@@ -286,7 +297,7 @@ async function soakStop() {
  * same answer the page and the window offer for a UDP-only match. PINGLAB_LIVE_TARGET is the
  * test hook that starts the watch against a loopback server.
  */
-async function startLive({ host, port, seconds } = {}) {
+async function startLive({ host, port, seconds, findUdp } = {}) {
   let pinnedHost = host;
   let pinnedPort = port;
   const hook = process.env.PINGLAB_LIVE_TARGET;
@@ -298,8 +309,17 @@ async function startLive({ host, port, seconds } = {}) {
     }
   }
   ui.view = "live";
-  ui.busy = pinnedHost ? "starting the live watch…" : "finding the match server…";
-  const started = await live.start({ seconds: seconds ?? 300, host: pinnedHost || undefined, port: pinnedPort || undefined });
+  ui.busy = pinnedHost
+    ? "starting the live watch…"
+    : findUdp
+      ? "finding the UDP server (approve the prompt)…"
+      : "finding the match server…";
+  const started = await live.start({
+    seconds: seconds ?? 300,
+    host: pinnedHost || undefined,
+    port: pinnedPort || undefined,
+    findUdp: Boolean(findUdp),
+  });
   ui.busy = null;
   if (!started.ok) {
     say(started.message || "No match server to watch.", "warn", 14000);
@@ -508,6 +528,7 @@ async function handleKey(ch) {
     return;
   }
   if (ch === "L") return live.status().running ? stopLive() : startLive();
+  if (ui.view === "live" && ch === "F") return startLive({ findUdp: true });
   if (ui.view === "live" && ch === "g") return runLiveRegions();
   if (ui.view === "live" && ch === "T") return runLiveTrace();
 }
@@ -538,13 +559,13 @@ function print(lines) {
  * The live match measurement: which server this machine is talking to, watched for `total`
  * seconds with one TCP handshake and one UDP query per interval.
  */
-async function runLiveCommand({ seconds, watch }) {
+async function runLiveCommand({ seconds, watch, udp }) {
   const total = Math.max(5, Math.min(3600, Number(seconds) || 60));
   let target = null;
   if (watch) {
     const match = String(watch).match(/^(.+):(\d{1,5})$/);
     if (!match) throw new Error("--watch needs host:port, for example --watch 203.0.113.9:27015");
-    target = { host: match[1], port: Number(match[2]), label: match[1] };
+    target = { host: match[1], port: Number(match[2]), label: match[1], pinned: true };
   } else {
     const endpoints = (ui.core?.endpoints || []).filter((endpoint) => endpoint.kind === "game");
     let found = [];
@@ -553,14 +574,29 @@ async function runLiveCommand({ seconds, watch }) {
     } catch (error) {
       print([`  live        could not read Windows' connection table (${String(error?.message || error).trim()})`]);
     }
+    if (!found.length && udp) {
+      print([
+        "  live        no established TCP flow from a game process; running a 10-second UDP",
+        "              capture (approve the administrator prompt)…",
+      ]);
+      const captured = await udpServers();
+      if (!captured.ok) return print([`  live        ${captured.message}`]);
+      for (const peer of captured.peers.slice(0, 5)) {
+        print([
+          `  live        ${peer.process} → ${peer.host}:${peer.port} (${peer.datagrams} datagrams in ${captured.seconds}s)`,
+        ]);
+      }
+      found = captured.peers;
+    }
     if (!found.length) {
       return print([
         "",
         "  Windows' connection table shows no established TCP flow from a recognised game",
         "  process, so there is no server to watch. A UDP-only match has no remote peer Windows",
-        "  can show, and an unfamiliar title is not guessed at; name the server and the watch",
-        "  will measure it:",
+        "  can show, and an unfamiliar title is not guessed at. Find the UDP peer with one",
+        "  administrator capture, or name the server and the watch will measure it:",
         "",
+        "    node pinglab.mjs --live 60 --udp",
         "    node pinglab.mjs --watch 203.0.113.9:27015 --live 60",
         "",
       ]);
@@ -576,8 +612,15 @@ async function runLiveCommand({ seconds, watch }) {
 
   const startedAt = Date.now();
   print([`${B}Live measurement${R} ${D}· ${target.host}:${target.port} for ${total}s${R}`]);
+  // A TCP-only detection is not the match server as far as the code can tell. Say it before
+  // any figure, so no reader takes "measured" for "the game's own flow".
+  const note = targetNote(target);
+  if (note) print(["", ...wrapText(note, 110).map((line) => `  ${D}${line}${R}`)]);
   const result = await watchServer(target.host, target.port, {
     seconds: total,
+    // The game's own query where PingLab speaks it; no datagram for a match protocol that has
+    // no query, instead of an echo the server would ignore.
+    protocol: liveQuery(target.process) || (target.pinned ? "echo" : "none"),
     onSample: (sample) => {
       const at = Math.round((sample.at - startedAt) / 1000);
       const tcp = sample.tcpMs === null ? "no handshake" : `${n1(sample.tcpMs)} ms`;
@@ -588,22 +631,31 @@ async function runLiveCommand({ seconds, watch }) {
   print(liveReport(result));
 }
 
-/** The watch's summary, in the words a reader needs: jitter, spikes, both loss questions. */
+/**
+ * The watch's summary: jitter, spikes, failed handshakes, the UDP reply/loss counts, and the
+ * clause each figure carries. A failed handshake is not a lost packet, and a game with no query
+ * is not a silent one.
+ */
 function liveReport(result) {
   const spike = (series) =>
     series.count ? `${series.count} over ${series.thresholdMs} ms (worst ${n1(series.worstMs)} ms)` : "none";
   const local = result.local
-    ? `discarded in ${result.local.receivedDiscarded ?? "?"}, out ${result.local.outboundDiscarded ?? "?"} · errors in ${result.local.receivedErrors ?? "?"}, out ${result.local.outboundErrors ?? "?"}`
+    ? `${result.local.adapter ? `${result.local.adapter}: ` : ""}discarded in ${result.local.receivedDiscarded ?? "?"}, out ${result.local.outboundDiscarded ?? "?"} · errors in ${result.local.receivedErrors ?? "?"}, out ${result.local.outboundErrors ?? "?"}`
     : "not readable in this window";
+  const udp = result.udp.queries === 0
+    ? `  udp          ${udpSilenceText(result.udp)}`
+    : `  udp          avg ${n1(result.udp.avg)} ms · p95 ${n1(result.udp.p95)} ms · jitter ${n1(result.udp.jitter)} ms · conditional loss ${result.udp.loss === null ? "—" : `${n0(result.udp.loss)}%`} · unanswered ${result.udp.unanswered}${result.udp.closed ? ` · ${result.udp.closed} closed (the host answered, no service on that port)` : ""}`;
   return [
     "",
-    `  server       ${result.host}:${result.port} (${result.ip})`,
+    `  server       ${result.host}:${result.port} (${result.ip}) · udp query ${result.protocol}`,
     `  window       ${Math.round(result.durationMs / 1000)}s · ${result.ticks} samples`,
-    `  tcp          avg ${n1(result.tcp.avg)} ms · p95 ${n1(result.tcp.p95)} ms · jitter ${n1(result.tcp.jitter)} ms · loss ${result.tcp.loss === null ? "—" : `${n0(result.tcp.loss)}%`}${result.tcp.refused ? ` · ${result.tcp.refused} refused (no service on that port; the host answered)` : ""}`,
-    `  udp          avg ${n1(result.udp.avg)} ms · p95 ${n1(result.udp.p95)} ms · jitter ${n1(result.udp.jitter)} ms · conditional loss ${result.udp.loss === null ? "—" : `${n0(result.udp.loss)}%`} · unanswered ${result.udp.unanswered}${result.udp.closed ? ` · ${result.udp.closed} closed (the host answered, no service on that port)` : ""}`,
+    `  sampling     ${scheduleText(result.schedule)}`,
+    `  tcp          avg ${n1(result.tcp.avg)} ms · p95 ${n1(result.tcp.p95)} ms · jitter ${n1(result.tcp.jitter)} ms · failed handshakes ${result.tcp.failureRate === null ? "—" : `${n0(result.tcp.failureRate)}%`}${result.tcp.refused ? ` · ${result.tcp.refused} refused (no service on that port; the host answered)` : ""}`,
+    udp,
     `  spikes       tcp: ${spike(result.spikes.tcp)} · udp: ${spike(result.spikes.udp)}`,
-    `  local loss   ${local}`,
-    `  limit        an unanswered probe may have been dropped on the way out or on the way back; a client cannot tell which, so it is reported as unanswered, not as loss`,
+    `  local        ${local}`,
+    `  limit        a failed handshake is not a lost game packet; a TCP timeout can be a firewall, a routing fault or a server that does not accept TCP`,
+    `  limit        an unanswered UDP probe may have been dropped on the way out or on the way back; a client cannot tell which, so it is reported as unanswered, not as loss`,
     "",
   ];
 }
@@ -701,6 +753,7 @@ async function main() {
       "  node pinglab.mjs --udp-mode X  X = quick | full, for --probe and the dashboard's p",
       "  node pinglab.mjs --live [sec] watch the live match server (Windows' connection table), default 60s",
       "  node pinglab.mjs --watch H:P   name the match server yourself (UDP-only games are not in that table)",
+      "  node pinglab.mjs --live --udp find a UDP-only match server (one administrator prompt)",
       "  node pinglab.mjs --regions    compare the route to each game region",
       "  node pinglab.mjs --trace [H]  per-hop latency and the hop where it jumps",
       "  node pinglab.mjs --bloat       bufferbloat, download and upload",
@@ -1013,7 +1066,11 @@ async function main() {
     return;
   }
   if (has("--live") || has("--watch")) {
-    await runLiveCommand({ seconds: after("--live"), watch: has("--watch") ? after("--watch") : null });
+    await runLiveCommand({
+      seconds: after("--live"),
+      watch: has("--watch") ? after("--watch") : null,
+      udp: has("--udp"),
+    });
     return;
   }
   if (has("--regions")) {

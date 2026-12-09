@@ -239,11 +239,92 @@ function Invoke-GuiProbeSwitchTest {
 # The Live tab built but not shown, driven against the real bridge and a loopback host the test
 # process keeps answering on TCP and UDP. A hidden WinForms button does not raise Click, so the
 # handler bodies are called directly; every value asserted is read back from the controls.
+# --------------------------------------------------- headless live tab: click test
+# The Find UDP server button clicked where it is drawn. The window is shown at the default and
+# then the minimum size, the button's screen rectangle is read back at both, and a real mouse
+# click is sent to the centre of that rectangle at 820 px. Nothing runs unless the suite asks
+# for it with PINGLAB_LIVE_TEST_EXPECT=click.
+function Invoke-GuiLiveClickTest {
+    $checks = [ordered]@{}
+    function Note([string]$name, [bool]$ok, [string]$detail) {
+        $checks[$name] = [pscustomobject]@{ ok = $ok; detail = $detail }
+    }
+
+    $script:liveRegions = $null
+    $script:liveTrace = $null
+    $tabs.SelectedTab = $tabLive
+    $lblStatus.Text = 'ready'
+
+    Add-Type -Namespace PingLab -Name Mouse -MemberDefinition @'
+public struct POINT { public int X; public int Y; }
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, System.UIntPtr extra);
+'@
+
+    $restore = New-Object PingLab.Mouse+POINT
+    [void][PingLab.Mouse]::GetCursorPos([ref]$restore)
+
+    $form.Show()
+    $form.TopMost = $true
+    $form.Activate()
+    [System.Windows.Forms.Application]::DoEvents()
+    Start-Sleep -Milliseconds 500
+
+    # The button must sit fully inside the page and on a screen at both sizes.
+    $rect = $null
+    foreach ($size in @(@{ name = '960'; w = 960; h = 820 }, @{ name = '820'; w = 820; h = 560 })) {
+        $form.Size = New-Object System.Drawing.Size($size.w, $size.h)
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 300
+        $rect = $btnLiveFindUdp.RectangleToScreen($btnLiveFindUdp.ClientRectangle)
+        $page = $tabLive.RectangleToScreen($tabLive.ClientRectangle)
+        $screen = [System.Windows.Forms.Screen]::FromControl($btnLiveFindUdp).Bounds
+        $inside = $page.Contains($rect) -and $screen.Contains($rect)
+        Note ('bounds-' + $size.name) $inside ("button={0},{1} {2}x{3} page={4},{5} {6}x{7} screen={8}x{9} inside={10}" -f $rect.X, $rect.Y, $rect.Width, $rect.Height, $page.X, $page.Y, $page.Width, $page.Height, $screen.Width, $screen.Height, $inside)
+    }
+
+    # The real click: the cursor goes to the centre of the rectangle read at 820 px, then a
+    # left press and release. Only that path turns a mouse event into the handler's request.
+    $centre = New-Object System.Drawing.Point ([int]($rect.X + $rect.Width / 2)), ([int]($rect.Y + $rect.Height / 2))
+    [void][PingLab.Mouse]::SetCursorPos($centre.X, $centre.Y)
+    Start-Sleep -Milliseconds 150
+    [PingLab.Mouse]::mouse_event(0x0002, 0, 0, 0, [System.UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [PingLab.Mouse]::mouse_event(0x0004, 0, 0, 0, [System.UIntPtr]::Zero)
+    $said = Wait-Gui { [string]$lblStatus.Text -match 'administrator rights' } 25000
+    Note 'udp-click' $said ("clicked={0},{1} status={2}" -f $centre.X, $centre.Y, [string]$lblStatus.Text)
+    Note 'udp-idle' ((-not $lvLive.Items.Count) -and (-not $btnLiveStop.Enabled)) ("rows=$($lvLive.Items.Count) stop=$($btnLiveStop.Enabled)")
+
+    # The click must have reached the session as start({ findUdp: true }): a refused capture is
+    # the only way that path answers, and no watch may run afterwards.
+    $script:liveClickStatus = $null
+    Send-Cmd 'liveStatus' @{} {
+        param($r)
+        if ($r.ok) { $script:liveClickStatus = $r.data.live }
+    }
+    $got = Wait-Gui { $null -ne $script:liveClickStatus } 15000
+    Note 'udp-reason' ($got -and ([string]$script:liveClickStatus.reason -eq 'refused') -and (-not $script:liveClickStatus.running)) ("reason=" + [string]$script:liveClickStatus.reason + " running=" + [string]$script:liveClickStatus.running)
+
+    [void][PingLab.Mouse]::SetCursorPos($restore.X, $restore.Y)
+    $form.TopMost = $false
+    $form.Hide()
+    # The entry point reads $liveCheck.checks for its exit code and the suite reads the same
+    # shape, so the click run answers exactly like the watch runs do.
+    return [pscustomobject]@{ checks = $checks }
+}
+
 function Invoke-GuiLiveSelfTest {
     $checks = [ordered]@{}
     function Note([string]$name, [bool]$ok, [string]$detail) {
         $checks[$name] = [pscustomobject]@{ ok = $ok; detail = $detail }
     }
+
+    # Two shapes of watch are asserted: figures when handshakes complete, the engine's sentence
+    # when none does (a port with no listener). PINGLAB_LIVE_TEST_EXPECT names which; "click"
+    # is its own run, with no watch at all: see Invoke-GuiLiveClickTest above.
+    $expect = [string]$env:PINGLAB_LIVE_TEST_EXPECT
+    if ($expect -eq 'click') { return (Invoke-GuiLiveClickTest) }
 
     $target = [string]$env:PINGLAB_LIVE_TEST_TARGET
     $m = [regex]::Match($target, '^(.+):(\d{1,5})$')
@@ -252,9 +333,13 @@ function Invoke-GuiLiveSelfTest {
         return $checks
     }
 
-    # Two shapes of watch are asserted: figures when handshakes complete, the engine's sentence
-    # when none does (a port with no listener). PINGLAB_LIVE_TEST_EXPECT names which.
-    $expect = [string]$env:PINGLAB_LIVE_TEST_EXPECT
+    # The Find UDP server button, driven through its own handler: without elevation the capture
+    # cannot run, so the tab must say so in the engine's sentence and stay idle.
+    $btnLiveFindUdp.Enabled = $true
+    Invoke-LiveFindUdp
+    $udpSaid = Wait-Gui { [string]$lblStatus.Text -match 'administrator rights' } 20000
+    Note 'udp-finder' $udpSaid ("waited=$udpSaid message=" + [string]$lblStatus.Text)
+    Note 'udp-idle' ((-not $lvLive.Items.Count) -and (-not $btnLiveStop.Enabled)) ("rows=$($lvLive.Items.Count) stop=$($btnLiveStop.Enabled)")
 
     $script:liveDone = $false
     $script:liveRegions = $null
@@ -330,10 +415,41 @@ function Invoke-GuiLiveSelfTest {
     $hops = if ($null -ne $script:liveTrace) { @($script:liveTrace.hops) } else { @() }
     Note 'trace' ($traced -and $null -ne $script:liveTrace -and ([string]$txtLive.Text -match 'Route to 127\.0\.0\.1')) ("traced=$traced hops=$($hops.Count) sentence=$($script:liveTrace.sentence)")
 
+    # An unverified TCP-only target must be labelled in the row and the panel. The API carries
+    # target.unverified = $true and the engine's sentence; the window draws both and may not
+    # imply that the connection is the match server.
+    $finalSummary = [string]$lblLiveSummary.Text
+    $finalText = [string]$txtLive.Text
+    $unverifiedStatus = [pscustomobject]@{
+        running = $true
+        stopping = $false
+        stopped = $false
+        ticks = 1
+        elapsedSeconds = 1
+        seconds = 5
+        startedAt = 1000
+        target = [pscustomobject]@{ host = '203.0.113.9'; port = 27015; process = 'cs2'; unverified = $true }
+        targetNote = 'Unverified target: the only evidence is a TCP connection held by the cs2 process. It may be a login, store or telemetry service, not the game''s match server, so nothing about the game''s own match traffic is measured.'
+        samples = @([pscustomobject]@{ at = 1000; tcpMs = 20.0; tcpState = 'answered'; udpMs = $null; udpState = 'none' })
+        summary = [pscustomobject]@{
+            tcp = [pscustomobject]@{ avg = 20.0; p95 = 20.0; jitter = 0.0; failureRate = 0; refused = 0; unanswered = 0 }
+            udp = [pscustomobject]@{ avg = $null; p95 = $null; jitter = $null; loss = $null; unanswered = 0; closed = 0; queries = 0 }
+            spikes = [pscustomobject]@{ tcp = [pscustomobject]@{ count = 0 }; udp = [pscustomobject]@{ count = 0 } }
+        }
+        spikes = [pscustomobject]@{ tcp = 'none'; udp = 'none' }
+        udpSilence = 'no query for this game''s match protocol, so only the TCP handshake is measured'
+        local = $null
+        message = $null
+        caveat = 'caveat'
+    }
+    Update-Live $unverifiedStatus
+    Note 'unverified-row' ([string]$lblLiveSummary.Text -match 'unverified') ([string]$lblLiveSummary.Text)
+    Note 'unverified-note' ([string]$txtLive.Text -match 'login, store or telemetry') 'the panel carries the engine sentence'
+
     return [ordered]@{
         rows = $rows
-        summary = [string]$lblLiveSummary.Text
-        text = [string]$txtLive.Text
+        summary = $finalSummary
+        text = $finalText
         started = $started
         trace = $script:liveTrace
         checks = $checks

@@ -29,8 +29,10 @@ function renderLive(status) {
   if (!box) return;
   const startBtn = $("liveStart");
   const stopBtn = $("liveStop");
+  const findBtn = $("liveFindUdp");
   if (startBtn) startBtn.disabled = Boolean(status?.running);
   if (stopBtn) stopBtn.disabled = !status?.running;
+  if (findBtn) findBtn.disabled = Boolean(status?.running);
   if (!status) {
     box.innerHTML = `<p class="empty">Reading the live state…</p>`;
     return;
@@ -39,6 +41,8 @@ function renderLive(status) {
   const t = status.target || {};
   const where = `${esc(t.host || "?")}:${esc(t.port ?? "?")}`;
   const via = t.process ? `via ${esc(t.process)}` : t.pinned ? "(named by you)" : "";
+  const mark = t.unverified ? " · unverified" : "";
+  const note = status.targetNote ? `<p class="meta warn">${esc(status.targetNote)}</p>` : "";
   // One header for both phases: the starting branch and the running card must not word it apart.
   const when = status.running
     ? `watching ${status.elapsedSeconds}s of ${status.seconds}s${status.stopping ? " — stopping" : ""}`
@@ -48,8 +52,9 @@ function renderLive(status) {
     // Between pressing Start and the first completed probe there is no figure yet. Saying
     // "no game detected" there would contradict the server named in the header above it.
     if (status.running) {
-      box.innerHTML = `<p class="meta"><b>${where}</b> ${via} · ${when}</p>
-      <p class="meta">${esc(status.starting)}</p>`;
+      box.innerHTML = `<p class="meta"><b>${where}</b> ${via}${mark} · ${when}</p>
+      <p class="meta">${esc(status.starting)}</p>
+      ${note}`;
       return;
     }
     const bad = status.reason === "no-game" || status.reason === "detect-failed" || status.reason === "bad-target";
@@ -57,7 +62,7 @@ function renderLive(status) {
       status.message ||
       "Not monitoring. Start it while a match is running; nothing is probed until you press Start.";
     box.innerHTML = `<p class="meta ${bad ? "warn" : ""}">${esc(sentence)}</p>
-      <p class="empty">Windows does not expose the remote peer of a UDP socket, and an unfamiliar game process is not guessed at. For those matches, enter the server as host:port above and press Start.</p>`;
+      <p class="empty">Windows does not show the remote peer of a UDP socket, and an unfamiliar game process is not guessed at. For a UDP-only match, press <b>Find UDP server</b> and approve the administrator prompt, or enter the server as host:port above and press Start.</p>`;
     return;
   }
 
@@ -67,8 +72,8 @@ function renderLive(status) {
   const tcpLine =
     s.tcp.avg === null
       ? esc(status.tcpSilence || "no handshake completed")
-      : `avg ${num(s.tcp.avg)} ms · p95 ${num(s.tcp.p95)} ms · jitter ${num(s.tcp.jitter)} ms · loss ${
-          s.tcp.loss === null ? "—" : `${num(s.tcp.loss)}%`
+      : `avg ${num(s.tcp.avg)} ms · p95 ${num(s.tcp.p95)} ms · jitter ${num(s.tcp.jitter)} ms · failed handshakes ${
+          s.tcp.failureRate === null ? "—" : `${num(s.tcp.failureRate)}%`
         }${s.tcp.refused ? ` · ${s.tcp.refused} refused (the host answered, no service on that port)` : ""}`;
   // No reply means no figure: the engine's sentence says why, instead of "avg — ms".
   const udpLine =
@@ -77,15 +82,19 @@ function renderLive(status) {
       : `avg ${num(s.udp.avg)} ms · p95 ${num(s.udp.p95)} ms · jitter ${num(s.udp.jitter)} ms · conditional loss ${
           s.udp.loss === null ? "—" : `${num(s.udp.loss)}%`
         } · unanswered ${s.udp.unanswered}${s.udp.closed ? ` · ${s.udp.closed} closed` : ""}`;
-  box.innerHTML = `<p class="meta"><b>${where}</b> ${via} · ${when}</p>
+  box.innerHTML = `<p class="meta"><b>${where}</b> ${via}${mark} · ${when}</p>
+    ${note}
     <p class="meta">TCP path: ${tcpLine}<br>
       UDP query: ${udpLine}</p>
     <p class="meta ${spikeBad ? "warn" : "dim"}">Spikes: TCP ${esc(status.spikes?.tcp || "none")} · UDP ${esc(status.spikes?.udp || "none")}</p>
+    ${status.sampling ? `<p class="meta dim">Samples: ${esc(status.sampling)}</p>` : ""}
     ${
       status.local
-        ? `<p class="meta">Local adapter counters in this window: discarded in ${status.local.receivedDiscarded ?? "?"}, out ${
-            status.local.outboundDiscarded ?? "?"
-          } · errors in ${status.local.receivedErrors ?? "?"}, out ${status.local.outboundErrors ?? "?"}</p>`
+        ? `<p class="meta">Local adapter ${status.local.adapter ? `(${esc(status.local.adapter)}) ` : ""}counters in this window: discarded in ${
+            status.local.receivedDiscarded ?? "?"
+          }, out ${status.local.outboundDiscarded ?? "?"} · errors in ${status.local.receivedErrors ?? "?"}, out ${
+            status.local.outboundErrors ?? "?"
+          }</p>`
         : ""
     }
     ${status.message && !status.running ? `<p class="meta">${esc(status.message)}</p>` : ""}

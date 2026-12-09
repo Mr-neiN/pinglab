@@ -145,10 +145,11 @@
           <header class="card-head">
             <h2>Live match <span class="hint">watch the server you are actually on — one TCP handshake and one UDP query per interval, off until you start it</span></h2>
             <div class="card-actions soak-actions">
-              <label class="inline-field">server <input id="liveHost" placeholder="host:port (optional)" title="Leave empty to use the detected match server; a UDP-only match cannot be detected on Windows, so name it here" /></label>
+              <label class="inline-field">server <input id="liveHost" placeholder="host:port (optional)" title="Leave empty to use the detected match server; for a UDP-only match press Find UDP server, or name the server here" /></label>
               <label class="inline-field">minutes <input id="liveMinutes" type="number" min="1" max="60" value="5" /></label>
               <button id="liveStart" class="btn btn-primary">Start monitoring</button>
               <button id="liveStop" class="btn btn-ghost" disabled>Stop</button>
+              <button id="liveFindUdp" class="btn btn-ghost" title="Windows needs administrator rights for a 10-second capture that reads a UDP socket's remote peer">Find UDP server</button>
             </div>
           </header>
           <div id="liveBox"><p class="empty">Not monitoring. Start it while a match is running; nothing is probed until you press Start.</p></div>
